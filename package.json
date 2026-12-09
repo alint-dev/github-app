@@ -1,0 +1,41 @@
+{
+  "name": "@alint-js/github-app",
+  "type": "module",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@11.24.0",
+  "description": "GitHub App service that runs alint on pull requests and publishes check runs and comments",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alint-dev/github-app.git"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsx watch src/index.ts",
+    "lint": "eslint --cache .",
+    "lint:fix": "eslint --cache . --fix",
+    "start": "node dist/index.mjs",
+    "test": "vitest",
+    "test:run": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@alint-js/cli": "^0.8.0",
+    "@alint-js/plugin-js": "^0.8.0",
+    "@hono/node-server": "^1.19.9",
+    "hono": "^4.12.2",
+    "pathe": "^2.0.3",
+    "tinyexec": "^1.3.1",
+    "valibot": "^1.4.2"
+  },
+  "devDependencies": {
+    "@moeru/eslint-config": "^0.1.0-beta.20",
+    "@types/node": "^26.6.6",
+    "eslint": "^10.15.0",
+    "tsdown": "^0.22.14",
+    "tsx": "^4.23.15",
+    "typescript": "^6.0.3",
+    "vitest": "^4.1.12"
+  }
+}

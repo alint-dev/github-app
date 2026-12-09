@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.eslintcache
+.alintcache
+.env
+.env.*
+!.env.example
+*.log
