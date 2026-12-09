@@ -10,6 +10,11 @@ export default defineConfig({
     outDir: resolve(import.meta.dirname, 'dist/web'),
   },
   plugins: [react(), tailwindcss()],
+  resolve: {
+    alias: {
+      '@': resolve(import.meta.dirname, 'web/src'),
+    },
+  },
   root: resolve(import.meta.dirname, 'web'),
   server: {
     port: 5173,

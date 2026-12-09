@@ -6,10 +6,8 @@ import {
   GitPullRequest,
   Lock,
   LogOut,
-  Moon,
   ShieldCheck,
   Sparkles,
-  Sun,
   Terminal,
   Webhook,
   Zap,
@@ -17,12 +15,13 @@ import {
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useState } from 'react'
 
-import { AnimatedBadge } from './components/beui/animated-badge'
-import { MotionButton } from './components/beui/button'
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from './components/beui/card'
-import { CopyButton } from './components/beui/copy-button'
-import { PillTabs } from './components/beui/pill-tabs'
-import { EASE_OUT } from './lib/ease'
+import { AnimatedBadge } from '@/components/motion/animated-badge'
+import { Button } from '@/components/motion/button/base'
+import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/motion/card'
+import { CopyButton } from '@/components/motion/copy-button'
+import { Tabs, TabsList, TabsTrigger } from '@/components/motion/tabs'
+import { ThemeToggle } from '@/components/motion/theme-toggle'
+import { EASE_OUT } from '@/lib/ease'
 
 interface DashboardResponse {
   installations: InstallationSummary[]
@@ -94,7 +93,6 @@ interface StatusResponse {
 }
 
 export function App() {
-  const { dark, toggle } = useTheme()
   const [route, setRoute] = useState<Route>(() => parseRoute(window.location.pathname, window.location.search))
   const [status, setStatus] = useState<null | StatusResponse>(null)
   const [manifest, setManifest] = useState<ManifestResponse | null>(null)
@@ -208,14 +206,8 @@ export function App() {
             </span>
           </button>
 
-          <PillTabs
-            items={[
-              { id: 'home', label: 'Overview' },
-              { id: 'setup', label: 'Setup' },
-              { id: 'dashboard', label: 'Dashboard' },
-            ]}
-            layoutId="top-nav-pill"
-            onChange={(tab) => {
+          <Tabs
+            onValueChange={(tab) => {
               if (tab === 'home') {
                 navigate('/')
               }
@@ -227,18 +219,17 @@ export function App() {
               }
             }}
             value={activeNavTab}
-          />
+            variant="pill"
+          >
+            <TabsList>
+              <TabsTrigger value="home">Overview</TabsTrigger>
+              <TabsTrigger value="setup">Setup</TabsTrigger>
+              <TabsTrigger value="dashboard">Dashboard</TabsTrigger>
+            </TabsList>
+          </Tabs>
 
           <div className="flex items-center gap-2">
-            <MotionButton
-              aria-label="Toggle theme"
-              className="size-8 p-0"
-              onClick={toggle}
-              size="sm"
-              variant="ghost"
-            >
-              {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
-            </MotionButton>
+            <ThemeToggle variant="circle" />
 
             {status?.user
               ? (
@@ -247,24 +238,24 @@ export function App() {
                       @
                       {status.user.login}
                     </span>
-                    <MotionButton size="sm" type="submit" variant="secondary">
+                    <Button size="sm" type="submit" variant="secondary">
                       <LogOut className="size-3.5" />
                       <span className="hidden sm:inline">Sign out</span>
-                    </MotionButton>
+                    </Button>
                   </form>
                 )
               : status?.oauthEnabled
                 ? (
                     <a href="/auth/login">
-                      <MotionButton size="sm" type="button" variant="primary">
+                      <Button size="sm" type="button" variant="primary">
                         Sign in with GitHub
-                      </MotionButton>
+                      </Button>
                     </a>
                   )
                 : (
-                    <MotionButton onClick={() => navigate('/setup')} size="sm" variant="primary">
+                    <Button onClick={() => navigate('/setup')} size="sm" variant="primary">
                       Setup App
-                    </MotionButton>
+                    </Button>
                   )}
           </div>
         </div>
@@ -281,16 +272,16 @@ export function App() {
               key="home"
               transition={{ duration: 0.22, ease: EASE_OUT }}
             >
-              <Card className="overflow-hidden">
+              <Card>
                 <CardContent className="p-6 sm:p-8">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <AnimatedBadge
                       pulse={Boolean(status?.configured)}
-                      tone={status?.configured ? 'emerald' : 'amber'}
+                      status={status?.configured ? 'success' : 'warning'}
                     >
                       {status?.configured ? 'Connected · Listening for Webhooks' : 'Setup Mode · Ready to Register'}
                     </AnimatedBadge>
-                    <span className="font-mono text-xs text-muted-foreground">octokit · hono</span>
+                    <span className="font-mono text-xs text-muted-foreground">octokit · beUI</span>
                   </div>
 
                   <h1 className="mt-4 text-2xl font-semibold tracking-tight sm:text-3xl">
@@ -305,15 +296,15 @@ export function App() {
                     {!status?.configured && manifest && (
                       <form action={manifest.actionUrl} method="post">
                         <input name="manifest" type="hidden" value={JSON.stringify(manifest.manifest)} />
-                        <MotionButton type="submit" variant="primary">
+                        <Button type="submit" variant="primary">
                           <Sparkles className="size-4" />
                           Create GitHub App on GitHub
-                        </MotionButton>
+                        </Button>
                       </form>
                     )}
 
                     {status?.configured && status.oauthEnabled && (
-                      <MotionButton
+                      <Button
                         onClick={() => {
                           if (status.user) {
                             navigate('/dashboard')
@@ -326,69 +317,60 @@ export function App() {
                       >
                         {status.user ? `Open Dashboard (@${status.user.login})` : 'Sign in with GitHub'}
                         <ArrowUpRight className="size-4" />
-                      </MotionButton>
+                      </Button>
                     )}
 
                     {status?.installUrl && (
                       <a href={status.installUrl} rel="noreferrer" target="_blank">
-                        <MotionButton type="button" variant="secondary">
+                        <Button type="button" variant="secondary">
                           Install on Repositories
                           <ArrowUpRight className="size-3.5" />
-                        </MotionButton>
+                        </Button>
                       </a>
                     )}
 
-                    <MotionButton onClick={() => navigate('/setup')} variant="secondary">
-                      View Manifest & Endpoints
-                    </MotionButton>
+                    <Button onClick={() => navigate('/setup')} variant="secondary">
+                      View Manifest &amp; Endpoints
+                    </Button>
                   </div>
                 </CardContent>
               </Card>
 
               <div className="grid gap-4 sm:grid-cols-3">
-                <Card>
+                <Card interactive>
                   <CardHeader>
-                    <div>
-                      <CardTitle className="flex items-center gap-2">
-                        <ShieldCheck className="size-4 text-emerald-500" />
-                        Fork PR Safe
-                      </CardTitle>
-                      <CardDescription>
-                        Base branch config and dependencies stay isolated. Only regular JS/TS PR source files are overlaid.
-                      </CardDescription>
-                    </div>
+                    <CardTitle className="flex items-center gap-2">
+                      <ShieldCheck className="size-4 text-emerald-500" />
+                      Fork PR Safe
+                    </CardTitle>
+                    <CardDescription>
+                      Base branch config and dependencies stay isolated. Only regular JS/TS PR source files are overlaid.
+                    </CardDescription>
                   </CardHeader>
-                  <CardContent className="pt-2" />
                 </Card>
 
-                <Card>
+                <Card interactive>
                   <CardHeader>
-                    <div>
-                      <CardTitle className="flex items-center gap-2">
-                        <Zap className="size-4 text-amber-500" />
-                        Warmup &amp; Cache
-                      </CardTitle>
-                      <CardDescription>
-                        Warms serverless GPU endpoints before linting and persists per-repository .alintcache between runs.
-                      </CardDescription>
-                    </div>
+                    <CardTitle className="flex items-center gap-2">
+                      <Zap className="size-4 text-amber-500" />
+                      Warmup &amp; Cache
+                    </CardTitle>
+                    <CardDescription>
+                      Warms serverless GPU endpoints before linting and persists per-repository .alintcache between runs.
+                    </CardDescription>
                   </CardHeader>
-                  <CardContent className="pt-2" />
                 </Card>
 
-                <Card>
+                <Card interactive>
                   <CardHeader>
-                    <div>
-                      <CardTitle className="flex items-center gap-2">
-                        <Lock className="size-4 text-sky-500" />
-                        OAuth + Manifest
-                      </CardTitle>
-                      <CardDescription>
-                        One-click GitHub App registration with encrypted HttpOnly OAuth sessions and live run details.
-                      </CardDescription>
-                    </div>
+                    <CardTitle className="flex items-center gap-2">
+                      <Lock className="size-4 text-sky-500" />
+                      OAuth + Manifest
+                    </CardTitle>
+                    <CardDescription>
+                      One-click GitHub App registration with encrypted HttpOnly OAuth sessions and live run details.
+                    </CardDescription>
                   </CardHeader>
-                  <CardContent className="pt-2" />
                 </Card>
               </div>
             </motion.div>
@@ -412,19 +394,17 @@ export function App() {
 
               <Card>
                 <CardHeader>
-                  <div>
-                    <CardTitle className="flex items-center gap-2">
-                      <Webhook className="size-4" />
-                      Endpoints
-                    </CardTitle>
-                    <CardDescription>
-                      Set
-                      {' '}
-                      <code className="font-mono">APP_BASE_URL</code>
-                      {' '}
-                      in production so GitHub registers your public URL.
-                    </CardDescription>
-                  </div>
+                  <CardTitle className="flex items-center gap-2">
+                    <Webhook className="size-4" />
+                    Endpoints
+                  </CardTitle>
+                  <CardDescription>
+                    Set
+                    {' '}
+                    <code className="font-mono">APP_BASE_URL</code>
+                    {' '}
+                    in production so GitHub registers your public URL.
+                  </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-3">
                   {[
@@ -453,10 +433,10 @@ export function App() {
                   {manifest && (
                     <form action={manifest.actionUrl} method="post">
                       <input name="manifest" type="hidden" value={JSON.stringify(manifest.manifest)} />
-                      <MotionButton type="submit" variant="primary">
+                      <Button type="submit" variant="primary">
                         Create GitHub App on GitHub
                         <ArrowUpRight className="size-4" />
-                      </MotionButton>
+                      </Button>
                     </form>
                   )}
                 </CardFooter>
@@ -475,18 +455,22 @@ export function App() {
             >
               <Card>
                 <CardHeader>
-                  <div>
-                    <AnimatedBadge tone="emerald">GitHub App Created</AnimatedBadge>
-                    <CardTitle className="mt-3 text-lg">
-                      {setupResult ? `Saved credentials for ${setupResult.slug}` : 'Setup token expired'}
-                    </CardTitle>
-                    <CardDescription>
-                      {setupResult
-                        ? 'Copy these environment variables into your deployment secret store and restart the server.'
-                        : 'Return to /setup to generate a new Manifest registration.'}
-                    </CardDescription>
-                  </div>
-                  {setupResult && <CopyButton label="Copy .env" showLabel value={setupResult.envSnippet} />}
+                  <AnimatedBadge size="sm" status={setupResult ? 'success' : 'warning'}>
+                    {setupResult ? 'GitHub App Created' : 'Expired'}
+                  </AnimatedBadge>
+                  <CardTitle className="mt-2 text-lg">
+                    {setupResult ? `Saved credentials for ${setupResult.slug}` : 'Setup token expired'}
+                  </CardTitle>
+                  <CardDescription>
+                    {setupResult
+                      ? 'Copy these environment variables into your deployment secret store and restart the server.'
+                      : 'Return to /setup to generate a new Manifest registration.'}
+                  </CardDescription>
+                  {setupResult && (
+                    <CardAction>
+                      <CopyButton labels={{ copied: 'Copied', copy: 'Copy .env' }} showLabel value={setupResult.envSnippet} />
+                    </CardAction>
+                  )}
                 </CardHeader>
                 {setupResult && (
                   <>
@@ -497,14 +481,14 @@ export function App() {
                     </CardContent>
                     <CardFooter>
                       <a href={`${setupResult.appUrl}/installations/new`} rel="noreferrer" target="_blank">
-                        <MotionButton type="button" variant="primary">
+                        <Button type="button" variant="primary">
                           Install on Repositories
                           <ArrowUpRight className="size-4" />
-                        </MotionButton>
+                        </Button>
                       </a>
-                      <MotionButton onClick={() => navigate('/')} variant="secondary">
+                      <Button onClick={() => navigate('/')} variant="secondary">
                         Back to Overview
-                      </MotionButton>
+                      </Button>
                     </CardFooter>
                   </>
                 )}
@@ -530,21 +514,30 @@ export function App() {
                 </div>
 
                 <div className="flex items-center gap-3">
-                  <PillTabs
-                    items={[
-                      { badge: dashboard?.installations.length, id: 'installations', label: 'Installations' },
-                      { badge: dashboard?.runs.length, id: 'runs', label: 'Recent Runs' },
-                    ]}
-                    layoutId="dashboard-sub-tab"
-                    onChange={setDashboardTab}
+                  <Tabs
+                    onValueChange={value => setDashboardTab(value as 'installations' | 'runs')}
                     value={dashboardTab}
-                  />
+                    variant="segment"
+                  >
+                    <TabsList>
+                      <TabsTrigger value="installations">
+                        Installations
+                        {' '}
+                        {dashboard ? `(${dashboard.installations.length})` : ''}
+                      </TabsTrigger>
+                      <TabsTrigger value="runs">
+                        Recent Runs
+                        {' '}
+                        {dashboard ? `(${dashboard.runs.length})` : ''}
+                      </TabsTrigger>
+                    </TabsList>
+                  </Tabs>
                   {dashboard?.installUrl && (
                     <a href={dashboard.installUrl} rel="noreferrer" target="_blank">
-                      <MotionButton size="sm" type="button" variant="primary">
+                      <Button size="sm" type="button" variant="primary">
                         Add Repos
                         <ArrowUpRight className="size-3.5" />
-                      </MotionButton>
+                      </Button>
                     </a>
                   )}
                 </div>
@@ -557,9 +550,9 @@ export function App() {
                       <AlertTriangle className="size-4 text-amber-500" />
                       <span>{dashboardError}</span>
                     </div>
-                    <MotionButton onClick={() => navigate('/setup')} size="sm" variant="primary">
+                    <Button onClick={() => navigate('/setup')} size="sm" variant="primary">
                       Go to Setup
-                    </MotionButton>
+                    </Button>
                   </CardContent>
                 </Card>
               )}
@@ -580,23 +573,23 @@ export function App() {
                     : dashboard.installations.map(item => (
                         <Card key={item.id}>
                           <CardHeader>
-                            <div>
-                              <CardTitle>{item.accountLogin}</CardTitle>
-                              <CardDescription>
-                                {item.repositories.length}
-                                {' '}
-                                connected
-                                {item.repositories.length === 1 ? 'repository' : 'repositories'}
-                              </CardDescription>
-                            </div>
-                            <a href={item.htmlUrl} rel="noreferrer" target="_blank">
-                              <MotionButton size="sm" type="button" variant="secondary">
-                                Configure
-                                <ArrowUpRight className="size-3.5" />
-                              </MotionButton>
-                            </a>
+                            <CardTitle>{item.accountLogin}</CardTitle>
+                            <CardDescription>
+                              {item.repositories.length}
+                              {' '}
+                              connected
+                              {item.repositories.length === 1 ? 'repository' : 'repositories'}
+                            </CardDescription>
+                            <CardAction>
+                              <a href={item.htmlUrl} rel="noreferrer" target="_blank">
+                                <Button size="sm" type="button" variant="secondary">
+                                  Configure
+                                  <ArrowUpRight className="size-3.5" />
+                                </Button>
+                              </a>
+                            </CardAction>
                           </CardHeader>
-                          <CardContent className="flex flex-wrap gap-1.5 pt-3">
+                          <CardContent className="flex flex-wrap gap-1.5">
                             {item.repositories.map(repo => (
                               <span
                                 className="rounded-lg border border-border bg-muted/60 px-2.5 py-1 font-mono text-xs text-foreground"
@@ -644,18 +637,7 @@ export function App() {
                                     </div>
                                   </div>
                                 </div>
-                                <AnimatedBadge
-                                  pulse={run.status === 'in_progress'}
-                                  tone={
-                                    run.conclusion === 'failure' || run.status === 'failed'
-                                      ? 'red'
-                                      : run.conclusion === 'success'
-                                        ? 'emerald'
-                                        : run.status === 'in_progress'
-                                          ? 'amber'
-                                          : 'neutral'
-                                  }
-                                >
+                                <AnimatedBadge size="sm" status={runBadgeStatus(run)}>
                                   {run.conclusion ?? run.status}
                                 </AnimatedBadge>
                               </button>
@@ -677,10 +659,10 @@ export function App() {
               key={`run-${route.id}`}
               transition={{ duration: 0.22, ease: EASE_OUT }}
             >
-              <MotionButton onClick={() => navigate('/dashboard')} size="sm" variant="ghost">
+              <Button onClick={() => navigate('/dashboard')} size="sm" variant="ghost">
                 <ArrowLeft className="size-3.5" />
                 Back to Dashboard
-              </MotionButton>
+              </Button>
 
               {runError && (
                 <Card variant="muted">
@@ -692,43 +674,34 @@ export function App() {
                 <>
                   <Card>
                     <CardHeader>
-                      <div>
-                        <CardTitle className="text-lg">
-                          {runDetail.run.repository}
-                          #
-                          {runDetail.run.pullNumber}
-                        </CardTitle>
-                        <CardDescription>
-                          Commit
-                          {' '}
-                          <code className="font-mono">{runDetail.run.headSha.slice(0, 7)}</code>
-                          {runDetail.run.usage ? ` · ${runDetail.run.usage}` : ''}
-                        </CardDescription>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <AnimatedBadge
-                          pulse={runDetail.run.status === 'in_progress'}
-                          tone={
-                            runDetail.run.conclusion === 'failure' || runDetail.run.status === 'failed'
-                              ? 'red'
-                              : runDetail.run.conclusion === 'success'
-                                ? 'emerald'
-                                : 'amber'
-                          }
-                        >
-                          {runDetail.run.conclusion ?? runDetail.run.status}
-                        </AnimatedBadge>
-                        <a
-                          href={`${runDetail.serverUrl}/${runDetail.run.repository}/pull/${runDetail.run.pullNumber}`}
-                          rel="noreferrer"
-                          target="_blank"
-                        >
-                          <MotionButton size="sm" type="button" variant="secondary">
-                            Open PR
-                            <ArrowUpRight className="size-3.5" />
-                          </MotionButton>
-                        </a>
-                      </div>
+                      <CardTitle className="text-lg">
+                        {runDetail.run.repository}
+                        #
+                        {runDetail.run.pullNumber}
+                      </CardTitle>
+                      <CardDescription>
+                        Commit
+                        {' '}
+                        <code className="font-mono">{runDetail.run.headSha.slice(0, 7)}</code>
+                        {runDetail.run.usage ? ` · ${runDetail.run.usage}` : ''}
+                      </CardDescription>
+                      <CardAction>
+                        <div className="flex items-center gap-2">
+                          <AnimatedBadge size="sm" status={runBadgeStatus(runDetail.run)}>
+                            {runDetail.run.conclusion ?? runDetail.run.status}
+                          </AnimatedBadge>
+                          <a
+                            href={`${runDetail.serverUrl}/${runDetail.run.repository}/pull/${runDetail.run.pullNumber}`}
+                            rel="noreferrer"
+                            target="_blank"
+                          >
+                            <Button size="sm" type="button" variant="secondary">
+                              Open PR
+                              <ArrowUpRight className="size-3.5" />
+                            </Button>
+                          </a>
+                        </div>
+                      </CardAction>
                     </CardHeader>
                     {runDetail.run.error && (
                       <CardContent>
@@ -748,7 +721,7 @@ export function App() {
                         )
                       </CardTitle>
                     </CardHeader>
-                    <CardContent className="p-0 pt-3">
+                    <CardContent className="p-0">
                       {runDetail.run.findings.length === 0
                         ? (
                             <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
@@ -762,7 +735,7 @@ export function App() {
                                 <div className="space-y-1.5 px-5 py-3.5" key={`${finding.path}:${finding.line}:${index}`}>
                                   <div className="flex flex-wrap items-center justify-between gap-2">
                                     <div className="flex items-center gap-2">
-                                      <AnimatedBadge tone={finding.severity === 'error' ? 'red' : 'amber'}>
+                                      <AnimatedBadge size="sm" status={finding.severity === 'error' ? 'danger' : 'warning'}>
                                         {finding.severity}
                                       </AnimatedBadge>
                                       <code className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs">
@@ -817,22 +790,15 @@ function parseRoute(pathname: string, search: string): Route {
   return { kind: 'home' }
 }
 
-function useTheme() {
-  const [dark, setDark] = useState(() => {
-    if (typeof window === 'undefined') {
-      return false
-    }
-    const stored = window.localStorage.getItem('alint-theme')
-    if (stored === 'dark' || stored === 'light') {
-      return stored === 'dark'
-    }
-    return window.matchMedia('(prefers-color-scheme: dark)').matches
-  })
-
-  useEffect(() => {
-    document.documentElement.classList.toggle('dark', dark)
-    window.localStorage.setItem('alint-theme', dark ? 'dark' : 'light')
-  }, [dark])
-
-  return { dark, toggle: () => setDark(prev => !prev) }
+function runBadgeStatus(run: Pick<RunRecord, 'conclusion' | 'status'>) {
+  if (run.conclusion === 'failure' || run.status === 'failed') {
+    return 'danger' as const
+  }
+  if (run.conclusion === 'success') {
+    return 'success' as const
+  }
+  if (run.status === 'in_progress') {
+    return 'loading' as const
+  }
+  return 'neutral' as const
 }

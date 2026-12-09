@@ -13,6 +13,8 @@ export default defineConfig({
   ignores: [
     'dist/**',
     '.worktrees/**',
+    'web/src/components/motion/**',
+    'web/src/lib/**',
   ],
 }, {
   rules: {
