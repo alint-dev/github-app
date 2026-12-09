@@ -1,6 +1,8 @@
 import type { App } from 'octokit'
 
 import type { AppConfig } from './config'
+import type { VerifyOidcOptions } from './oidc'
+import type { ProviderStore, RepoProviderView, UserProviderView } from './provider-store'
 import type { PullRequestJob, RunRecord } from './runner'
 
 import process from 'node:process'
@@ -14,8 +16,10 @@ import { serveStatic } from '@hono/node-server/serve-static'
 import { Hono } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { join, relative, resolve } from 'pathe'
-import { number, object, optional, parse, string } from 'valibot'
+import { boolean, nullable, number, object, optional, parse, string } from 'valibot'
 
+import { verifyGitHubActionsOidc } from './oidc'
+import { MemoryProviderStore } from './provider-store'
 import { createOAuthState, sealSession, unsealSession, verifyOAuthState } from './session'
 
 export interface EnqueueRunner {
@@ -24,11 +28,17 @@ export interface EnqueueRunner {
   listRuns: (repositories?: ReadonlySet<string>) => RunRecord[]
 }
 
+export interface InstallationRepoItem {
+  fullName: string
+  ownerLogin: string
+  provider: null | RepoProviderView
+}
+
 export interface InstallationSummary {
   accountLogin: string
   htmlUrl: string
   id: number
-  repositories: string[]
+  repositories: InstallationRepoItem[]
 }
 
 interface SetupResultEntry {
@@ -52,12 +62,36 @@ const manifestConversionSchema = object({
   webhook_secret: optional(string()),
 })
 
+const userProviderInputSchema = object({
+  apiKey: optional(nullable(string())),
+  endpoint: optional(nullable(string())),
+  model: optional(nullable(string())),
+  providerConfig: optional(nullable(string())),
+})
+
+const repoProviderInputSchema = object({
+  allowForkOidc: optional(boolean()),
+  apiKey: optional(nullable(string())),
+  enabled: optional(boolean()),
+  endpoint: optional(nullable(string())),
+  model: optional(nullable(string())),
+  providerConfig: optional(nullable(string())),
+  useUserDefault: optional(boolean()),
+})
+
 export function createApp(
   config: AppConfig,
-  deps: { githubApp?: App, runner?: EnqueueRunner, webDistDir?: string } = {},
+  deps: {
+    githubApp?: App
+    oidcVerifyOptions?: VerifyOidcOptions
+    providerStore?: ProviderStore
+    runner?: EnqueueRunner
+    webDistDir?: string
+  } = {},
 ): Hono {
   const app = new Hono()
   const { githubApp, runner } = deps
+  const providerStore = deps.providerStore ?? new MemoryProviderStore(config.encryptionKey)
   const webDistDir = deps.webDistDir ?? resolve(process.cwd(), 'dist/web')
   const setupResults = new Map<string, SetupResultEntry>()
 
@@ -68,6 +102,7 @@ export function createApp(
 
   app.get('/healthz', c => c.json({
     configured: Boolean(githubApp),
+    database: Boolean(config.databaseUrl),
     oauthEnabled,
     ok: true,
   }))
@@ -85,6 +120,7 @@ export function createApp(
       githubServerUrl: config.githubServerUrl,
       installUrl: installUrl ?? null,
       oauthEnabled,
+      oidcAudience: config.oidcAudience ?? baseUrl,
       user: session ? { login: session.login } : null,
     })
   })
@@ -178,7 +214,7 @@ export function createApp(
 
   app.get('/auth/login', (c) => {
     if (!oauthEnabled || !githubApp) {
-      return c.text('GitHub OAuth is not configured.', 503)
+      return c.redirect('/setup')
     }
 
     const state = createOAuthState()
@@ -220,13 +256,18 @@ export function createApp(
     const { data: user } = await userOctokit.rest.users.getAuthenticated()
 
     const baseUrl = config.appBaseUrl ?? new URL(c.req.url).origin
-    setCookie(c, sessionCookieName, sealSession({ login: user.login, token: authentication.token }, config.sessionSecret), {
-      httpOnly: true,
-      maxAge: 60 * 60 * 8,
-      path: '/',
-      sameSite: 'Lax',
-      secure: baseUrl.startsWith('https://'),
-    })
+    setCookie(
+      c,
+      sessionCookieName,
+      sealSession({ login: user.login, token: authentication.token, userId: Number(user.id) }, config.sessionSecret),
+      {
+        httpOnly: true,
+        maxAge: 60 * 60 * 8,
+        path: '/',
+        sameSite: 'Lax',
+        secure: baseUrl.startsWith('https://'),
+      },
+    )
 
     return c.redirect('/dashboard')
   })
@@ -248,45 +289,161 @@ export function createApp(
 
     try {
       const userOctokit = await githubApp.oauth.getUserOctokit({ token: session.token })
-      const { data: installationsData } = await userOctokit.rest.apps.listInstallationsForAuthenticatedUser({ per_page: 50 })
+      const [{ data: installationsData }, userProvider] = await Promise.all([
+        userOctokit.rest.apps.listInstallationsForAuthenticatedUser({ per_page: 50 }),
+        providerStore.getUserProvider(session.userId),
+      ])
 
-      const installations: InstallationSummary[] = []
-      const allowedRepos = new Set<string>()
+      const rawInstallations: Array<{ accountLogin: string, htmlUrl: string, id: number, repoNames: string[] }> = []
+      const allRepoNames: string[] = []
 
       for (const installation of installationsData.installations) {
         const { data: reposData } = await userOctokit.rest.apps.listInstallationReposForAuthenticatedUser({
           installation_id: installation.id,
           per_page: 100,
         })
-        const repositories = reposData.repositories.map(repo => repo.full_name)
-        for (const repo of repositories) {
-          allowedRepos.add(repo)
-        }
+        const repoNames = reposData.repositories.map(repo => repo.full_name)
+        allRepoNames.push(...repoNames)
 
         const accountLogin = installation.account && 'login' in installation.account && installation.account.login
           ? installation.account.login
           : String(installation.id)
 
-        installations.push({
+        rawInstallations.push({
           accountLogin,
           htmlUrl: installation.html_url,
           id: installation.id,
-          repositories,
+          repoNames,
         })
       }
 
+      const repoProviderMap = await providerStore.listRepoProviders(allRepoNames)
+      const allowedRepos = new Set(allRepoNames)
+
+      const installations: InstallationSummary[] = rawInstallations.map(item => ({
+        accountLogin: item.accountLogin,
+        htmlUrl: item.htmlUrl,
+        id: item.id,
+        repositories: item.repoNames.map(fullName => ({
+          fullName,
+          ownerLogin: fullName.split('/')[0] ?? item.accountLogin,
+          provider: repoProviderMap.get(fullName) ?? null,
+        })),
+      }))
+
+      const baseUrl = config.appBaseUrl ?? new URL(c.req.url).origin
+
       return c.json({
+        baseUrl,
         installations,
         installUrl: installUrl ?? null,
         login: session.login,
+        oidcAudience: config.oidcAudience ?? baseUrl,
         runs: runner ? runner.listRuns(allowedRepos) : [],
         serverUrl: config.githubServerUrl,
+        userProvider: (userProvider ?? null) as null | UserProviderView,
       })
     }
     catch {
       deleteCookie(c, sessionCookieName, { path: '/' })
       return c.json({ error: 'Session expired' }, 401)
     }
+  })
+
+  app.put('/api/provider/user', async (c) => {
+    if (!config.sessionSecret) {
+      return c.json({ error: 'Session not configured.' }, 503)
+    }
+
+    const session = unsealSession(getCookie(c, sessionCookieName), config.sessionSecret)
+    if (!session) {
+      return c.json({ error: 'Unauthorized' }, 401)
+    }
+
+    const input = parse(userProviderInputSchema, await c.req.json())
+    const saved = await providerStore.upsertUserProvider(session.userId, session.login, input)
+    return c.json({ provider: saved })
+  })
+
+  app.put('/api/provider/repos/:owner/:repo', async (c) => {
+    if (!oauthEnabled || !githubApp || !config.sessionSecret) {
+      return c.json({ error: 'GitHub OAuth is not configured.' }, 503)
+    }
+
+    const session = unsealSession(getCookie(c, sessionCookieName), config.sessionSecret)
+    if (!session) {
+      return c.json({ error: 'Unauthorized' }, 401)
+    }
+
+    const owner = c.req.param('owner')
+    const repo = c.req.param('repo')
+    const repoFullName = `${owner}/${repo}`
+
+    const userOctokit = await githubApp.oauth.getUserOctokit({ token: session.token })
+    const { data: repoData } = await userOctokit.rest.repos.get({ owner, repo }).catch(() => ({ data: null }))
+    const canManage = Boolean(repoData?.permissions?.admin || repoData?.permissions?.maintain || repoData?.permissions?.push)
+    if (!canManage) {
+      return c.json({ error: 'You do not have write permission on this repository.' }, 403)
+    }
+
+    const input = parse(repoProviderInputSchema, await c.req.json())
+    const saved = await providerStore.upsertRepoProvider(repoFullName, owner, input)
+    return c.json({ provider: saved })
+  })
+
+  /** GitHub Actions OIDC endpoint: verifies the OIDC JWT and returns the repository's effective alint provider config. */
+  app.get('/api/v1/actions/provider-config', async (c) => {
+    const authHeader = c.req.header('authorization')
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return c.json({ error: 'Missing Bearer GitHub Actions OIDC token.' }, 401)
+    }
+
+    const token = authHeader.slice('Bearer '.length).trim()
+    const baseUrl = config.appBaseUrl ?? new URL(c.req.url).origin
+
+    let claims
+    try {
+      claims = await verifyGitHubActionsOidc(token, {
+        audience: config.oidcAudience ?? baseUrl,
+        ...deps.oidcVerifyOptions,
+      })
+    }
+    catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      return c.json({ error: `Invalid GitHub Actions OIDC token: ${message}` }, 401)
+    }
+
+    const resolved = await providerStore.resolveEffectiveProvider({
+      fallback: config,
+      ownerLogin: claims.repositoryOwner,
+      repoFullName: claims.repository,
+    })
+
+    if (!resolved.enabled) {
+      return c.json({ error: `alint is disabled for ${claims.repository}.` }, 403)
+    }
+
+    if (!resolved.providerConfigToml) {
+      return c.json({ error: `No alint provider configured for ${claims.repository}.` }, 404)
+    }
+
+    const wantsToml = c.req.query('format') === 'toml' || c.req.header('accept')?.includes('application/toml')
+    if (wantsToml) {
+      return c.text(resolved.providerConfigToml, 200, {
+        'Cache-Control': 'no-store',
+        'Content-Type': 'application/toml; charset=utf-8',
+      })
+    }
+
+    return c.json({
+      endpoint: resolved.endpoint ?? null,
+      model: resolved.model,
+      providerConfigToml: resolved.providerConfigToml,
+      repository: claims.repository,
+      source: resolved.source,
+    }, 200, {
+      'Cache-Control': 'no-store',
+    })
   })
 
   app.get('/api/runs/:id', (c) => {

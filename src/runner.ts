@@ -3,12 +3,14 @@ import type { App } from 'octokit'
 import type { AppConfig } from './config'
 import type { Conclusion, Finding } from './findings'
 import type { RunResult } from './output'
+import type { ProviderStore } from './provider-store'
 
 import { randomUUID } from 'node:crypto'
 
-import { relative, resolve } from 'pathe'
+import { dirname, join, relative, resolve } from 'pathe'
 
 import { filterToChangedLines, toChangedLines } from './changes'
+import { writeProviderConfigFile } from './config'
 import { formatSummary, formatTitle, formatUsage, toAnnotations, toConclusion, toFindings } from './findings'
 import { completeCheckRun, createInProgressCheckRun, getInstallationToken, listPullRequestFiles, publishSummaryComment, splitRepository } from './github'
 import { runAlint, warmupModelEndpoint } from './lint'
@@ -46,6 +48,7 @@ export class PullRequestRunner {
   constructor(
     private readonly config: AppConfig,
     private readonly githubApp: App,
+    private readonly providerStore: ProviderStore,
   ) {}
 
   enqueue(job: PullRequestJob): string {
@@ -99,8 +102,22 @@ export class PullRequestRunner {
   }
 
   private async execute(job: PullRequestJob, record: RunRecord, signal: AbortSignal): Promise<void> {
-    const octokit = await this.githubApp.getInstallationOctokit(job.installationId)
     const target = splitRepository(job.repository)
+    const provider = await this.providerStore.resolveEffectiveProvider({
+      fallback: this.config,
+      ownerLogin: target.owner,
+      repoFullName: job.repository,
+    })
+
+    if (!provider.enabled) {
+      record.conclusion = 'neutral'
+      record.finishedAt = new Date().toISOString()
+      record.status = 'completed'
+      record.title = 'Disabled for repository'
+      return
+    }
+
+    const octokit = await this.githubApp.getInstallationOctokit(job.installationId)
     const detailsUrl = this.config.appBaseUrl ? `${this.config.appBaseUrl}/runs/${record.id}` : undefined
 
     const checkRunId = await createInProgressCheckRun(octokit, target, {
@@ -112,6 +129,22 @@ export class PullRequestRunner {
     let cleanup: (() => Promise<void>) | undefined
 
     try {
+      if (!provider.providerConfigToml) {
+        record.conclusion = 'neutral'
+        record.finishedAt = new Date().toISOString()
+        record.status = 'completed'
+        record.title = 'Skipped (no provider configured)'
+
+        await completeCheckRun(octokit, target, checkRunId, {
+          annotations: [],
+          conclusion: 'neutral',
+          detailsUrl,
+          summary: 'No alint model provider is configured for this repository or owner.',
+          title: record.title,
+        })
+        return
+      }
+
       const [changedFiles, cloneToken] = await Promise.all([
         listPullRequestFiles(octokit, target, job.pullNumber),
         getInstallationToken(octokit),
@@ -152,10 +185,16 @@ export class PullRequestRunner {
         result = { diagnostics: [], usage: { inputTokens: 0, outputTokens: 0 } }
       }
       else {
-        if (this.config.providerEndpoint && this.config.apiKey) {
-          await warmupModelEndpoint(this.config.providerEndpoint, this.config.apiKey, signal)
+        const xdgConfigHome = join(dirname(workspace.repoDir), 'xdg-config')
+        await writeProviderConfigFile(provider.providerConfigToml, xdgConfigHome)
+
+        if (provider.endpoint && provider.apiKey) {
+          await warmupModelEndpoint(provider.endpoint, provider.apiKey, signal)
         }
-        result = await runAlint(this.config.alintCommand, workspace.targets, workspace.repoDir, signal)
+        result = await runAlint(this.config.alintCommand, workspace.targets, workspace.repoDir, {
+          signal,
+          xdgConfigHome,
+        })
         await workspace.saveCache()
       }
 

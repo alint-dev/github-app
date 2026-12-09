@@ -5,17 +5,18 @@ import { createOAuthState, sealSession, unsealSession, verifyOAuthState } from '
 describe('session cookie sealing', () => {
   it('round-trips encrypted session data', () => {
     const secret = 'test-session-secret'
-    const sealed = sealSession({ login: 'octocat', token: 'ghu_test_token' }, secret)
+    const sealed = sealSession({ login: 'octocat', token: 'ghu_test_token', userId: 1 }, secret)
 
     expect(sealed).not.toContain('ghu_test_token')
     expect(unsealSession(sealed, secret)).toEqual({
       login: 'octocat',
       token: 'ghu_test_token',
+      userId: 1,
     })
   })
 
   it('rejects tampered or wrong-secret cookies', () => {
-    const sealed = sealSession({ login: 'octocat', token: 'ghu_test_token' }, 'secret-a')
+    const sealed = sealSession({ login: 'octocat', token: 'ghu_test_token', userId: 1 }, 'secret-a')
 
     expect(unsealSession(sealed, 'secret-b')).toBeUndefined()
     expect(unsealSession(`${sealed}x`, 'secret-a')).toBeUndefined()

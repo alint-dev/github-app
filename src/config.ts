@@ -12,10 +12,13 @@ export interface AppConfig {
   apiKey?: string
   appBaseUrl?: string
   checkName: string
+  databaseUrl?: string
+  encryptionKey: string
   github?: GitHubAppCredentials
   githubApiUrl: string
   githubServerUrl: string
   host: string
+  oidcAudience?: string
   port: number
   providerConfig?: string
   providerEndpoint?: string
@@ -42,6 +45,8 @@ const envSchema = object({
   ALINT_PROVIDER_MODEL: optional(string()),
   ALINT_WORK_ROOT: optional(string()),
   APP_BASE_URL: optional(string()),
+  DATABASE_URL: optional(string()),
+  ENCRYPTION_KEY: optional(string()),
   GITHUB_API_URL: optional(string()),
   GITHUB_APP_ID: optional(string()),
   GITHUB_APP_SLUG: optional(string()),
@@ -51,6 +56,7 @@ const envSchema = object({
   GITHUB_SERVER_URL: optional(string()),
   GITHUB_WEBHOOK_SECRET: optional(string()),
   HOST: optional(string()),
+  OIDC_AUDIENCE: optional(string()),
   PORT: optional(pipe(string(), transform(v => Number(v)))),
   SESSION_SECRET: optional(string()),
 })
@@ -66,6 +72,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const appId = nonEmpty(parsed.GITHUB_APP_ID)
   const privateKey = nonEmpty(parsed.GITHUB_PRIVATE_KEY)
   const webhookSecret = nonEmpty(parsed.GITHUB_WEBHOOK_SECRET)
+  const appBaseUrl = nonEmpty(parsed.APP_BASE_URL)?.replace(/\/+$/u, '')
+  const sessionSecret = nonEmpty(parsed.SESSION_SECRET) ?? webhookSecret
 
   const github: GitHubAppCredentials | undefined = appId && privateKey && webhookSecret
     ? {
@@ -81,17 +89,20 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   return {
     alintCommand: nonEmpty(parsed.ALINT_COMMAND) ?? resolve(process.cwd(), 'node_modules/.bin/alint'),
     apiKey: nonEmpty(parsed.ALINT_API_KEY),
-    appBaseUrl: nonEmpty(parsed.APP_BASE_URL)?.replace(/\/+$/u, ''),
+    appBaseUrl,
     checkName: nonEmpty(parsed.ALINT_CHECK_NAME) ?? 'alint',
+    databaseUrl: nonEmpty(parsed.DATABASE_URL),
+    encryptionKey: nonEmpty(parsed.ENCRYPTION_KEY) ?? sessionSecret ?? 'alint-dev-insecure-key',
     github,
     githubApiUrl: (nonEmpty(parsed.GITHUB_API_URL) ?? 'https://api.github.com').replace(/\/+$/u, ''),
     githubServerUrl: (nonEmpty(parsed.GITHUB_SERVER_URL) ?? 'https://github.com').replace(/\/+$/u, ''),
     host: nonEmpty(parsed.HOST) ?? '0.0.0.0',
+    oidcAudience: nonEmpty(parsed.OIDC_AUDIENCE) ?? appBaseUrl,
     port,
     providerConfig: nonEmpty(parsed.ALINT_PROVIDER_CONFIG),
     providerEndpoint: nonEmpty(parsed.ALINT_PROVIDER_ENDPOINT)?.replace(/\/+$/u, ''),
     providerModel: nonEmpty(parsed.ALINT_PROVIDER_MODEL) ?? 'qwen/qwen4-35b-a3b',
-    sessionSecret: nonEmpty(parsed.SESSION_SECRET) ?? webhookSecret,
+    sessionSecret,
     workRoot: nonEmpty(parsed.ALINT_WORK_ROOT) ?? join(tmpdir(), 'alint-github-app'),
   }
 }
@@ -146,11 +157,15 @@ export async function writeProviderConfig(config: AppConfig, env: NodeJS.Process
   }
 
   const baseDir = env.XDG_CONFIG_HOME || join(homedir(), '.config')
-  const configDir = join(baseDir, 'alint')
+  return writeProviderConfigFile(rendered, baseDir)
+}
+
+export async function writeProviderConfigFile(toml: string, xdgConfigHome: string): Promise<string> {
+  const configDir = join(xdgConfigHome, 'alint')
   const configPath = join(configDir, 'config.toml')
 
   await mkdir(configDir, { recursive: true })
-  await writeFile(configPath, rendered, { mode: 0o600 })
+  await writeFile(configPath, toml, { mode: 0o600 })
 
   return configPath
 }

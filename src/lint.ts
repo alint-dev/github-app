@@ -1,5 +1,7 @@
 import type { RunResult } from './output'
 
+import process from 'node:process'
+
 import { x } from 'tinyexec'
 
 import { parseRunResult } from './output'
@@ -11,11 +13,16 @@ export async function runAlint(
   command: string,
   targets: readonly string[],
   cwd: string,
-  signal?: AbortSignal,
+  options: { signal?: AbortSignal, xdgConfigHome?: string } = {},
 ): Promise<RunResult> {
   const result = await x(command, ['--format', 'json', ...targets], {
-    nodeOptions: { cwd },
-    signal,
+    nodeOptions: {
+      cwd,
+      env: options.xdgConfigHome
+        ? { ...process.env, XDG_CONFIG_HOME: options.xdgConfigHome }
+        : process.env,
+    },
+    signal: options.signal,
   })
 
   if (result.exitCode !== 0 && result.exitCode !== 1) {

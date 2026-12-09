@@ -20,6 +20,7 @@ function makeTestConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     apiKey: 'test-key',
     appBaseUrl: 'https://alint.example.com',
     checkName: 'alint',
+    encryptionKey: 'webhook-secret',
     github: {
       appId: '42',
       appSlug: 'alint-dev',
@@ -51,7 +52,7 @@ describe('createApp', () => {
 
     const health = await app.request('/healthz')
     expect(health.status).toBe(200)
-    expect(await health.json()).toEqual({ configured: false, oauthEnabled: false, ok: true })
+    expect(await health.json()).toEqual({ configured: false, database: false, oauthEnabled: false, ok: true })
 
     const manifest = await app.request('/api/manifest')
     expect(manifest.status).toBe(200)

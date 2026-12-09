@@ -1,16 +1,15 @@
 import {
-  AlertTriangle,
   ArrowLeft,
   ArrowUpRight,
   CheckCircle2,
+  ChevronDown,
+  GitBranch,
   GitPullRequest,
-  Lock,
+  Globe,
+  KeyRound,
   LogOut,
-  ShieldCheck,
   Sparkles,
   Terminal,
-  Webhook,
-  Zap,
 } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useState } from 'react'
@@ -19,16 +18,21 @@ import { AnimatedBadge } from '@/components/motion/animated-badge'
 import { Button } from '@/components/motion/button/base'
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/motion/card'
 import { CopyButton } from '@/components/motion/copy-button'
+import { Input } from '@/components/motion/input'
+import { Switch } from '@/components/motion/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/motion/tabs'
 import { ThemeToggle } from '@/components/motion/theme-toggle'
 import { EASE_OUT } from '@/lib/ease'
 
 interface DashboardResponse {
+  baseUrl: string
   installations: InstallationSummary[]
   installUrl: null | string
   login: string
+  oidcAudience: string
   runs: RunRecord[]
   serverUrl: string
+  userProvider: null | UserProviderView
 }
 
 interface Finding {
@@ -40,11 +44,17 @@ interface Finding {
   suggestion?: string
 }
 
+interface InstallationRepoItem {
+  fullName: string
+  ownerLogin: string
+  provider: null | RepoProviderView
+}
+
 interface InstallationSummary {
   accountLogin: string
   htmlUrl: string
   id: number
-  repositories: string[]
+  repositories: InstallationRepoItem[]
 }
 
 interface ManifestResponse {
@@ -52,6 +62,26 @@ interface ManifestResponse {
   baseUrl: string
   githubServerUrl: string
   manifest: Record<string, unknown>
+}
+
+interface RepoConfigCardProps {
+  baseUrl: string
+  oidcAudience: string
+  onSaved: (repoFullName: string, saved: RepoProviderView) => void
+  repo: InstallationRepoItem
+}
+
+interface RepoProviderView {
+  allowForkOidc: boolean
+  enabled: boolean
+  endpoint: null | string
+  hasApiKey: boolean
+  hasProviderConfig: boolean
+  model: null | string
+  ownerLogin: string
+  repoFullName: string
+  updatedAt: string
+  useUserDefault: boolean
 }
 
 type Route
@@ -89,7 +119,17 @@ interface StatusResponse {
   githubServerUrl: string
   installUrl: null | string
   oauthEnabled: boolean
+  oidcAudience: string
   user: null | { login: string }
+}
+
+interface UserProviderView {
+  endpoint: null | string
+  hasApiKey: boolean
+  hasProviderConfig: boolean
+  login: string
+  model: null | string
+  updatedAt: string
 }
 
 export function App() {
@@ -99,9 +139,15 @@ export function App() {
   const [setupResult, setSetupResult] = useState<null | SetupResultResponse>(null)
   const [dashboard, setDashboard] = useState<DashboardResponse | null>(null)
   const [dashboardError, setDashboardError] = useState<null | string>(null)
-  const [dashboardTab, setDashboardTab] = useState<'installations' | 'runs'>('installations')
+  const [dashboardTab, setDashboardTab] = useState<'provider' | 'repos' | 'runs'>('repos')
   const [runDetail, setRunDetail] = useState<null | { run: RunRecord, serverUrl: string }>(null)
   const [runError, setRunError] = useState<null | string>(null)
+
+  const [userEndpoint, setUserEndpoint] = useState('')
+  const [userModel, setUserModel] = useState('')
+  const [userApiKey, setUserApiKey] = useState('')
+  const [savingUser, setSavingUser] = useState(false)
+  const [userSaved, setUserSaved] = useState(false)
 
   const navigate = (path: string) => {
     window.history.pushState({}, '', path)
@@ -118,7 +164,12 @@ export function App() {
   useEffect(() => {
     void fetch('/api/status')
       .then(res => res.json() as Promise<StatusResponse>)
-      .then(setStatus)
+      .then((data) => {
+        setStatus(data)
+        if (data.user && window.location.pathname === '/') {
+          navigate('/dashboard')
+        }
+      })
       .catch(() => {})
 
     void fetch('/api/manifest')
@@ -157,6 +208,8 @@ export function App() {
         .then((data) => {
           if (data) {
             setDashboard(data)
+            setUserEndpoint(data.userProvider?.endpoint ?? '')
+            setUserModel(data.userProvider?.model ?? '')
           }
         })
         .catch((err: unknown) => {
@@ -180,198 +233,112 @@ export function App() {
     }
   }, [route])
 
-  const activeNavTab: 'dashboard' | 'home' | 'setup' = route.kind === 'setup' || route.kind === 'setup-done'
-    ? 'setup'
-    : route.kind === 'dashboard' || route.kind === 'run'
-      ? 'dashboard'
-      : 'home'
+  const saveUserProvider = async () => {
+    setSavingUser(true)
+    setUserSaved(false)
+    try {
+      const res = await fetch('/api/provider/user', {
+        body: JSON.stringify({
+          apiKey: userApiKey.trim() ? userApiKey.trim() : undefined,
+          endpoint: userEndpoint,
+          model: userModel,
+        }),
+        headers: { 'Content-Type': 'application/json' },
+        method: 'PUT',
+      })
+      if (res.ok) {
+        const data = await res.json() as { provider: UserProviderView }
+        setUserApiKey('')
+        setUserSaved(true)
+        setDashboard(prev => prev ? { ...prev, userProvider: data.provider } : prev)
+      }
+    }
+    finally {
+      setSavingUser(false)
+    }
+  }
 
-  const baseUrl = manifest?.baseUrl ?? status?.baseUrl ?? window.location.origin
+  const allRepos = dashboard?.installations.flatMap(inst => inst.repositories) ?? []
 
   return (
     <div className="min-h-screen bg-background text-foreground">
       <header className="sticky top-0 z-30 border-b border-border bg-background/80 backdrop-blur-md">
-        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-4 px-4 sm:px-6">
+        <div className="mx-auto flex h-14 max-w-4xl items-center justify-between gap-4 px-4 sm:px-6">
           <button
             className="flex cursor-pointer items-center gap-2.5 text-left"
-            onClick={() => navigate('/')}
+            onClick={() => navigate(status?.user ? '/dashboard' : '/')}
             type="button"
           >
-            <span className="flex size-7 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-xs">
+            <span className="flex size-7 items-center justify-center rounded-lg bg-primary text-primary-foreground">
               <Sparkles className="size-3.5" />
             </span>
             <span className="text-sm font-semibold tracking-tight">alint</span>
-            <span className="hidden rounded-md border border-border bg-muted/60 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground sm:inline">
-              GitHub App
-            </span>
           </button>
-
-          <Tabs
-            onValueChange={(tab) => {
-              if (tab === 'home') {
-                navigate('/')
-              }
-              else if (tab === 'setup') {
-                navigate('/setup')
-              }
-              else {
-                navigate('/dashboard')
-              }
-            }}
-            value={activeNavTab}
-            variant="pill"
-          >
-            <TabsList>
-              <TabsTrigger value="home">Overview</TabsTrigger>
-              <TabsTrigger value="setup">Setup</TabsTrigger>
-              <TabsTrigger value="dashboard">Dashboard</TabsTrigger>
-            </TabsList>
-          </Tabs>
 
           <div className="flex items-center gap-2">
             <ThemeToggle variant="circle" />
-
-            {status?.user
-              ? (
-                  <form action="/auth/logout" className="flex items-center gap-2" method="post">
-                    <span className="hidden text-xs font-medium text-muted-foreground sm:inline">
-                      @
-                      {status.user.login}
-                    </span>
-                    <Button size="sm" type="submit" variant="secondary">
-                      <LogOut className="size-3.5" />
-                      <span className="hidden sm:inline">Sign out</span>
-                    </Button>
-                  </form>
-                )
-              : status?.oauthEnabled
-                ? (
-                    <a href="/auth/login">
-                      <Button size="sm" type="button" variant="primary">
-                        Sign in with GitHub
-                      </Button>
-                    </a>
-                  )
-                : (
-                    <Button onClick={() => navigate('/setup')} size="sm" variant="primary">
-                      Setup App
-                    </Button>
-                  )}
+            {status?.user && (
+              <form action="/auth/logout" className="flex items-center gap-2" method="post">
+                <span className="hidden text-xs font-medium text-muted-foreground sm:inline">
+                  @
+                  {status.user.login}
+                </span>
+                <Button size="sm" type="submit" variant="ghost">
+                  <LogOut className="size-3.5" />
+                </Button>
+              </form>
+            )}
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-10">
+      <main className="mx-auto max-w-4xl px-4 py-10 sm:px-6">
         <AnimatePresence mode="wait">
           {route.kind === 'home' && (
             <motion.div
               animate={{ opacity: 1, y: 0 }}
-              className="space-y-6"
+              className="mx-auto flex min-h-[65vh] max-w-md flex-col items-center justify-center text-center"
               exit={{ opacity: 0, y: -6 }}
-              initial={{ opacity: 0, y: 8 }}
+              initial={{ opacity: 0, y: 10 }}
               key="home"
-              transition={{ duration: 0.22, ease: EASE_OUT }}
+              transition={{ duration: 0.24, ease: EASE_OUT }}
             >
-              <Card>
-                <CardContent className="p-6 sm:p-8">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <AnimatedBadge
-                      pulse={Boolean(status?.configured)}
-                      status={status?.configured ? 'success' : 'warning'}
-                    >
-                      {status?.configured ? 'Connected · Listening for Webhooks' : 'Setup Mode · Ready to Register'}
-                    </AnimatedBadge>
-                    <span className="font-mono text-xs text-muted-foreground">octokit · beUI</span>
-                  </div>
+              <div className="flex size-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-sm">
+                <Sparkles className="size-6" />
+              </div>
 
-                  <h1 className="mt-4 text-2xl font-semibold tracking-tight sm:text-3xl">
-                    Automated alint reviews for every pull request
-                  </h1>
-                  <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-                    Runs model-backed alint rules on internal and external fork pull requests using each repository&apos;s
-                    trusted base-branch configuration, then publishes Check Runs and inline annotations automatically.
-                  </p>
+              <h1 className="mt-6 text-2xl font-semibold tracking-tight">
+                Connect with GitHub
+              </h1>
+              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                Configure model providers per account or repository and pull them directly from GitHub Actions via OIDC.
+              </p>
 
-                  <div className="mt-6 flex flex-wrap items-center gap-3">
-                    {!status?.configured && manifest && (
-                      <form action={manifest.actionUrl} method="post">
-                        <input name="manifest" type="hidden" value={JSON.stringify(manifest.manifest)} />
-                        <Button type="submit" variant="primary">
-                          <Sparkles className="size-4" />
-                          Create GitHub App on GitHub
-                        </Button>
-                      </form>
-                    )}
-
-                    {status?.configured && status.oauthEnabled && (
-                      <Button
-                        onClick={() => {
-                          if (status.user) {
-                            navigate('/dashboard')
-                          }
-                          else {
-                            window.location.href = '/auth/login'
-                          }
-                        }}
-                        variant="primary"
-                      >
-                        {status.user ? `Open Dashboard (@${status.user.login})` : 'Sign in with GitHub'}
-                        <ArrowUpRight className="size-4" />
-                      </Button>
-                    )}
-
-                    {status?.installUrl && (
-                      <a href={status.installUrl} rel="noreferrer" target="_blank">
-                        <Button type="button" variant="secondary">
-                          Install on Repositories
-                          <ArrowUpRight className="size-3.5" />
+              <div className="mt-7 flex flex-col items-center gap-3">
+                {status?.oauthEnabled
+                  ? (
+                      <a href="/auth/login">
+                        <Button size="lg" type="button" variant="primary">
+                          Connect with GitHub
+                          <ArrowUpRight className="size-4" />
                         </Button>
                       </a>
-                    )}
-
-                    <Button onClick={() => navigate('/setup')} variant="secondary">
-                      View Manifest &amp; Endpoints
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
-
-              <div className="grid gap-4 sm:grid-cols-3">
-                <Card interactive>
-                  <CardHeader>
-                    <CardTitle className="flex items-center gap-2">
-                      <ShieldCheck className="size-4 text-emerald-500" />
-                      Fork PR Safe
-                    </CardTitle>
-                    <CardDescription>
-                      Base branch config and dependencies stay isolated. Only regular JS/TS PR source files are overlaid.
-                    </CardDescription>
-                  </CardHeader>
-                </Card>
-
-                <Card interactive>
-                  <CardHeader>
-                    <CardTitle className="flex items-center gap-2">
-                      <Zap className="size-4 text-amber-500" />
-                      Warmup &amp; Cache
-                    </CardTitle>
-                    <CardDescription>
-                      Warms serverless GPU endpoints before linting and persists per-repository .alintcache between runs.
-                    </CardDescription>
-                  </CardHeader>
-                </Card>
-
-                <Card interactive>
-                  <CardHeader>
-                    <CardTitle className="flex items-center gap-2">
-                      <Lock className="size-4 text-sky-500" />
-                      OAuth + Manifest
-                    </CardTitle>
-                    <CardDescription>
-                      One-click GitHub App registration with encrypted HttpOnly OAuth sessions and live run details.
-                    </CardDescription>
-                  </CardHeader>
-                </Card>
+                    )
+                  : manifest
+                    ? (
+                        <form action={manifest.actionUrl} method="post">
+                          <input name="manifest" type="hidden" value={JSON.stringify(manifest.manifest)} />
+                          <Button size="lg" type="submit" variant="primary">
+                            Connect with GitHub
+                            <ArrowUpRight className="size-4" />
+                          </Button>
+                        </form>
+                      )
+                    : (
+                        <Button onClick={() => navigate('/setup')} size="lg" variant="primary">
+                          Connect with GitHub
+                        </Button>
+                      )}
               </div>
             </motion.div>
           )}
@@ -379,57 +346,37 @@ export function App() {
           {route.kind === 'setup' && (
             <motion.div
               animate={{ opacity: 1, y: 0 }}
-              className="space-y-6"
+              className="mx-auto max-w-xl space-y-5"
               exit={{ opacity: 0, y: -6 }}
               initial={{ opacity: 0, y: 8 }}
               key="setup"
               transition={{ duration: 0.22, ease: EASE_OUT }}
             >
-              <div>
-                <h1 className="text-xl font-semibold tracking-tight">GitHub App Manifest Setup</h1>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Register a GitHub App with prefilled permissions, webhook URL, and OAuth callback in one step.
-                </p>
-              </div>
-
               <Card>
                 <CardHeader>
-                  <CardTitle className="flex items-center gap-2">
-                    <Webhook className="size-4" />
-                    Endpoints
-                  </CardTitle>
+                  <CardTitle>Register GitHub App</CardTitle>
                   <CardDescription>
-                    Set
-                    {' '}
-                    <code className="font-mono">APP_BASE_URL</code>
-                    {' '}
-                    in production so GitHub registers your public URL.
+                    One-click Manifest setup creates the GitHub App with webhook and OAuth callback prefilled.
                   </CardDescription>
                 </CardHeader>
-                <CardContent className="space-y-3">
+                <CardContent className="space-y-2.5">
                   {[
-                    { label: 'Webhook URL', value: `${baseUrl}/webhooks/github` },
-                    { label: 'OAuth Callback', value: `${baseUrl}/auth/callback` },
-                    { label: 'Manifest Redirect', value: `${baseUrl}/setup/callback` },
+                    { label: 'Webhook URL', value: `${manifest?.baseUrl ?? window.location.origin}/webhooks/github` },
+                    { label: 'OAuth Callback', value: `${manifest?.baseUrl ?? window.location.origin}/auth/callback` },
                   ].map(item => (
                     <div
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/40 px-3.5 py-2.5"
+                      className="flex items-center justify-between gap-2 rounded-xl border border-border bg-muted/40 px-3.5 py-2.5"
                       key={item.label}
                     >
                       <div className="min-w-0">
-                        <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-                          {item.label}
-                        </div>
-                        <code className="block truncate font-mono text-xs text-foreground">{item.value}</code>
+                        <div className="text-[11px] font-medium text-muted-foreground">{item.label}</div>
+                        <code className="block truncate font-mono text-xs">{item.value}</code>
                       </div>
                       <CopyButton showLabel value={item.value} />
                     </div>
                   ))}
                 </CardContent>
-                <CardFooter className="justify-between">
-                  <span className="text-xs text-muted-foreground">
-                    Permissions: Checks (write), Contents (read), Pull requests (write)
-                  </span>
+                <CardFooter>
                   {manifest && (
                     <form action={manifest.actionUrl} method="post">
                       <input name="manifest" type="hidden" value={JSON.stringify(manifest.manifest)} />
@@ -447,7 +394,7 @@ export function App() {
           {route.kind === 'setup-done' && (
             <motion.div
               animate={{ opacity: 1, y: 0 }}
-              className="space-y-6"
+              className="mx-auto max-w-xl"
               exit={{ opacity: 0, y: -6 }}
               initial={{ opacity: 0, y: 8 }}
               key="setup-done"
@@ -455,16 +402,13 @@ export function App() {
             >
               <Card>
                 <CardHeader>
-                  <AnimatedBadge size="sm" status={setupResult ? 'success' : 'warning'}>
-                    {setupResult ? 'GitHub App Created' : 'Expired'}
-                  </AnimatedBadge>
-                  <CardTitle className="mt-2 text-lg">
-                    {setupResult ? `Saved credentials for ${setupResult.slug}` : 'Setup token expired'}
+                  <CardTitle>
+                    {setupResult ? `GitHub App created (${setupResult.slug})` : 'Setup token expired'}
                   </CardTitle>
                   <CardDescription>
                     {setupResult
-                      ? 'Copy these environment variables into your deployment secret store and restart the server.'
-                      : 'Return to /setup to generate a new Manifest registration.'}
+                      ? 'Save these environment variables and restart the server.'
+                      : 'Open /setup to start again.'}
                   </CardDescription>
                   {setupResult && (
                     <CardAction>
@@ -486,9 +430,6 @@ export function App() {
                           <ArrowUpRight className="size-4" />
                         </Button>
                       </a>
-                      <Button onClick={() => navigate('/')} variant="secondary">
-                        Back to Overview
-                      </Button>
                     </CardFooter>
                   </>
                 )}
@@ -506,102 +447,115 @@ export function App() {
               transition={{ duration: 0.22, ease: EASE_OUT }}
             >
               <div className="flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <h1 className="text-xl font-semibold tracking-tight">Dashboard</h1>
-                  <p className="mt-1 text-sm text-muted-foreground">
-                    {dashboard ? `Signed in as @${dashboard.login}` : 'Manage installations and inspect recent alint runs.'}
-                  </p>
-                </div>
+                <Tabs
+                  onValueChange={value => setDashboardTab(value as 'provider' | 'repos' | 'runs')}
+                  value={dashboardTab}
+                  variant="pill"
+                >
+                  <TabsList>
+                    <TabsTrigger value="repos">Repositories</TabsTrigger>
+                    <TabsTrigger value="provider">Default Provider</TabsTrigger>
+                    <TabsTrigger value="runs">Runs</TabsTrigger>
+                  </TabsList>
+                </Tabs>
 
-                <div className="flex items-center gap-3">
-                  <Tabs
-                    onValueChange={value => setDashboardTab(value as 'installations' | 'runs')}
-                    value={dashboardTab}
-                    variant="segment"
-                  >
-                    <TabsList>
-                      <TabsTrigger value="installations">
-                        Installations
-                        {' '}
-                        {dashboard ? `(${dashboard.installations.length})` : ''}
-                      </TabsTrigger>
-                      <TabsTrigger value="runs">
-                        Recent Runs
-                        {' '}
-                        {dashboard ? `(${dashboard.runs.length})` : ''}
-                      </TabsTrigger>
-                    </TabsList>
-                  </Tabs>
-                  {dashboard?.installUrl && (
-                    <a href={dashboard.installUrl} rel="noreferrer" target="_blank">
-                      <Button size="sm" type="button" variant="primary">
-                        Add Repos
-                        <ArrowUpRight className="size-3.5" />
-                      </Button>
-                    </a>
-                  )}
-                </div>
+                {dashboard?.installUrl && (
+                  <a href={dashboard.installUrl} rel="noreferrer" target="_blank">
+                    <Button size="sm" type="button" variant="secondary">
+                      Manage GitHub Repos
+                      <ArrowUpRight className="size-3.5" />
+                    </Button>
+                  </a>
+                )}
               </div>
 
               {dashboardError && (
                 <Card variant="muted">
-                  <CardContent className="flex items-center justify-between gap-4">
-                    <div className="flex items-center gap-2.5 text-sm text-muted-foreground">
-                      <AlertTriangle className="size-4 text-amber-500" />
-                      <span>{dashboardError}</span>
-                    </div>
-                    <Button onClick={() => navigate('/setup')} size="sm" variant="primary">
-                      Go to Setup
-                    </Button>
-                  </CardContent>
+                  <CardContent className="text-sm text-muted-foreground">{dashboardError}</CardContent>
                 </Card>
               )}
 
-              {dashboard && dashboardTab === 'installations' && (
-                <div className="grid gap-4">
-                  {dashboard.installations.length === 0
+              {dashboard && dashboardTab === 'repos' && (
+                <div className="space-y-3">
+                  {allRepos.length === 0
                     ? (
                         <Card variant="muted">
                           <CardContent className="py-10 text-center text-sm text-muted-foreground">
-                            No installations found for @
-                            {dashboard.login}
-                            {' '}
-                            yet.
+                            No repositories connected yet. Install the GitHub App on a repository to configure it.
                           </CardContent>
                         </Card>
                       )
-                    : dashboard.installations.map(item => (
-                        <Card key={item.id}>
-                          <CardHeader>
-                            <CardTitle>{item.accountLogin}</CardTitle>
-                            <CardDescription>
-                              {item.repositories.length}
-                              {' '}
-                              connected
-                              {item.repositories.length === 1 ? 'repository' : 'repositories'}
-                            </CardDescription>
-                            <CardAction>
-                              <a href={item.htmlUrl} rel="noreferrer" target="_blank">
-                                <Button size="sm" type="button" variant="secondary">
-                                  Configure
-                                  <ArrowUpRight className="size-3.5" />
-                                </Button>
-                              </a>
-                            </CardAction>
-                          </CardHeader>
-                          <CardContent className="flex flex-wrap gap-1.5">
-                            {item.repositories.map(repo => (
-                              <span
-                                className="rounded-lg border border-border bg-muted/60 px-2.5 py-1 font-mono text-xs text-foreground"
-                                key={repo}
-                              >
-                                {repo}
-                              </span>
-                            ))}
-                          </CardContent>
-                        </Card>
+                    : allRepos.map(repo => (
+                        <RepoConfigCard
+                          baseUrl={dashboard.baseUrl}
+                          key={repo.fullName}
+                          oidcAudience={dashboard.oidcAudience}
+                          onSaved={(repoFullName, saved) => {
+                            setDashboard(prev => prev
+                              ? {
+                                  ...prev,
+                                  installations: prev.installations.map(inst => ({
+                                    ...inst,
+                                    repositories: inst.repositories.map(item =>
+                                      item.fullName === repoFullName ? { ...item, provider: saved } : item,
+                                    ),
+                                  })),
+                                }
+                              : prev)
+                          }}
+                          repo={repo}
+                        />
                       ))}
                 </div>
+              )}
+
+              {dashboard && dashboardTab === 'provider' && (
+                <Card>
+                  <CardHeader>
+                    <CardTitle>Default Provider</CardTitle>
+                    <CardDescription>
+                      Applied to all repositories under @
+                      {dashboard.login}
+                      {' '}
+                      unless overridden per repository. API keys are encrypted at rest.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="space-y-4">
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <Input
+                        label="Provider Endpoint"
+                        leftIcon={<Globe className="size-4" />}
+                        onChange={setUserEndpoint}
+                        placeholder="https://api.example.com/v1"
+                        value={userEndpoint}
+                      />
+                      <Input
+                        label="Model ID"
+                        leftIcon={<Sparkles className="size-4" />}
+                        onChange={setUserModel}
+                        placeholder="qwen/qwen4-35b-a3b"
+                        value={userModel}
+                      />
+                    </div>
+                    <Input
+                      label={dashboard.userProvider?.hasApiKey ? 'API Key (saved · enter new value to rotate)' : 'API Key'}
+                      leftIcon={<KeyRound className="size-4" />}
+                      onChange={setUserApiKey}
+                      placeholder={dashboard.userProvider?.hasApiKey ? '••••••••••••••••' : 'sk-...'}
+                      success={userSaved}
+                      type="password"
+                      value={userApiKey}
+                    />
+                  </CardContent>
+                  <CardFooter className="justify-between">
+                    <span className="text-xs text-muted-foreground">
+                      {userSaved ? 'Default provider saved.' : 'OpenAI-compatible endpoint with Bearer auth.'}
+                    </span>
+                    <Button disabled={savingUser} onClick={saveUserProvider} variant="primary">
+                      {savingUser ? 'Saving...' : 'Save Default Provider'}
+                    </Button>
+                  </CardFooter>
+                </Card>
               )}
 
               {dashboard && dashboardTab === 'runs' && (
@@ -610,7 +564,7 @@ export function App() {
                     {dashboard.runs.length === 0
                       ? (
                           <div className="py-12 text-center text-sm text-muted-foreground">
-                            No pull request runs recorded since server start.
+                            No pull request runs recorded yet.
                           </div>
                         )
                       : (
@@ -625,10 +579,8 @@ export function App() {
                                 <div className="flex min-w-0 items-center gap-3">
                                   <GitPullRequest className="size-4 shrink-0 text-muted-foreground" />
                                   <div className="min-w-0">
-                                    <div className="truncate text-sm font-medium">
-                                      {run.repository}
-                                      #
-                                      {run.pullNumber}
+                                    <div className="truncate font-mono text-sm font-medium">
+                                      {`${run.repository}#${run.pullNumber}`}
                                     </div>
                                     <div className="mt-0.5 flex items-center gap-2 text-xs text-muted-foreground">
                                       <code className="font-mono">{run.headSha.slice(0, 7)}</code>
@@ -661,7 +613,7 @@ export function App() {
             >
               <Button onClick={() => navigate('/dashboard')} size="sm" variant="ghost">
                 <ArrowLeft className="size-3.5" />
-                Back to Dashboard
+                Back
               </Button>
 
               {runError && (
@@ -674,16 +626,11 @@ export function App() {
                 <>
                   <Card>
                     <CardHeader>
-                      <CardTitle className="text-lg">
-                        {runDetail.run.repository}
-                        #
-                        {runDetail.run.pullNumber}
+                      <CardTitle className="font-mono text-base">
+                        {`${runDetail.run.repository}#${runDetail.run.pullNumber}`}
                       </CardTitle>
                       <CardDescription>
-                        Commit
-                        {' '}
-                        <code className="font-mono">{runDetail.run.headSha.slice(0, 7)}</code>
-                        {runDetail.run.usage ? ` · ${runDetail.run.usage}` : ''}
+                        {`Commit ${runDetail.run.headSha.slice(0, 7)}${runDetail.run.usage ? ` · ${runDetail.run.usage}` : ''}`}
                       </CardDescription>
                       <CardAction>
                         <div className="flex items-center gap-2">
@@ -716,9 +663,7 @@ export function App() {
                     <CardHeader>
                       <CardTitle className="flex items-center gap-2">
                         <Terminal className="size-4" />
-                        Findings (
-                        {runDetail.run.findings.length}
-                        )
+                        {`Findings (${runDetail.run.findings.length})`}
                       </CardTitle>
                     </CardHeader>
                     <CardContent className="p-0">
@@ -748,9 +693,7 @@ export function App() {
                                       rel="noreferrer"
                                       target="_blank"
                                     >
-                                      {finding.path}
-                                      :
-                                      {finding.line}
+                                      {`${finding.path}:${finding.line}`}
                                     </a>
                                   </div>
                                   <p className="text-sm text-foreground">{finding.message}</p>
@@ -773,6 +716,23 @@ export function App() {
   )
 }
 
+function buildActionsSnippet(baseUrl: string, audience: string): string {
+  return [
+    'permissions:',
+    '  id-token: write',
+    '  checks: write',
+    '  contents: read',
+    '  pull-requests: write',
+    '',
+    '- name: Fetch alint provider config via OIDC',
+    '  run: |',
+    `    OIDC_TOKEN=$(curl -fsSL -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=${audience}" | jq -r .value)`,
+    '    mkdir -p ~/.config/alint',
+    `    curl -fsSL -H "Authorization: Bearer $OIDC_TOKEN" "${baseUrl}/api/v1/actions/provider-config?format=toml" > ~/.config/alint/config.toml`,
+    '    chmod 600 ~/.config/alint/config.toml',
+  ].join('\n')
+}
+
 function parseRoute(pathname: string, search: string): Route {
   if (pathname === '/setup') {
     return { kind: 'setup' }
@@ -788,6 +748,173 @@ function parseRoute(pathname: string, search: string): Route {
     return { id: pathname.slice('/runs/'.length), kind: 'run' }
   }
   return { kind: 'home' }
+}
+
+function RepoConfigCard({ baseUrl, oidcAudience, onSaved, repo }: RepoConfigCardProps) {
+  const [expanded, setExpanded] = useState(false)
+  const [enabled, setEnabled] = useState(repo.provider?.enabled ?? true)
+  const [useUserDefault, setUseUserDefault] = useState(repo.provider?.useUserDefault ?? true)
+  const [endpoint, setEndpoint] = useState(repo.provider?.endpoint ?? '')
+  const [model, setModel] = useState(repo.provider?.model ?? '')
+  const [apiKey, setApiKey] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [savedNotice, setSavedNotice] = useState(false)
+  const [error, setError] = useState<null | string>(null)
+
+  const handleSave = async () => {
+    setSaving(true)
+    setError(null)
+    setSavedNotice(false)
+    try {
+      const [owner, name] = repo.fullName.split('/')
+      const res = await fetch(`/api/provider/repos/${encodeURIComponent(owner!)}/${encodeURIComponent(name!)}`, {
+        body: JSON.stringify({
+          apiKey: apiKey.trim() ? apiKey.trim() : undefined,
+          enabled,
+          endpoint: useUserDefault ? null : endpoint,
+          model: useUserDefault ? null : model,
+          useUserDefault,
+        }),
+        headers: { 'Content-Type': 'application/json' },
+        method: 'PUT',
+      })
+
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({})) as { error?: string }
+        throw new Error(data.error ?? 'Failed to save repository settings.')
+      }
+
+      const data = await res.json() as { provider: RepoProviderView }
+      setApiKey('')
+      setSavedNotice(true)
+      onSaved(repo.fullName, data.provider)
+    }
+    catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+    finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Card>
+      <button
+        className="flex w-full cursor-pointer items-center justify-between gap-4 px-5 py-4 text-left"
+        onClick={() => setExpanded(prev => !prev)}
+        type="button"
+      >
+        <div className="flex min-w-0 items-center gap-3">
+          <GitBranch className="size-4 shrink-0 text-muted-foreground" />
+          <div className="min-w-0">
+            <div className="truncate font-mono text-sm font-medium text-foreground">
+              {repo.fullName}
+            </div>
+            <div className="mt-0.5 text-xs text-muted-foreground">
+              {useUserDefault
+                ? 'Using default provider'
+                : endpoint
+                  ? `Custom · ${model || 'default model'}`
+                  : 'Custom provider'}
+            </div>
+          </div>
+        </div>
+        <div className="flex items-center gap-2.5">
+          <AnimatedBadge size="sm" status={enabled ? 'success' : 'neutral'}>
+            {enabled ? 'Enabled' : 'Disabled'}
+          </AnimatedBadge>
+          <ChevronDown
+            className={`size-4 text-muted-foreground transition-transform duration-200 ${expanded ? 'rotate-180' : ''}`}
+          />
+        </div>
+      </button>
+
+      <AnimatePresence initial={false}>
+        {expanded && (
+          <motion.div
+            animate={{ height: 'auto', opacity: 1 }}
+            className="overflow-hidden border-t border-border"
+            exit={{ height: 0, opacity: 0 }}
+            initial={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.2, ease: EASE_OUT }}
+          >
+            <CardContent className="space-y-4">
+              <div className="flex flex-wrap items-center gap-6">
+                <Switch
+                  checked={enabled}
+                  label="Enable alint"
+                  onCheckedChange={setEnabled}
+                />
+                <Switch
+                  checked={useUserDefault}
+                  label="Use default provider"
+                  onCheckedChange={setUseUserDefault}
+                />
+              </div>
+
+              {!useUserDefault && (
+                <div className="grid gap-3 pt-1 sm:grid-cols-2">
+                  <Input
+                    label="Provider Endpoint"
+                    leftIcon={<Globe className="size-4" />}
+                    onChange={setEndpoint}
+                    placeholder="https://api.example.com/v1"
+                    value={endpoint}
+                  />
+                  <Input
+                    label="Model ID"
+                    leftIcon={<Sparkles className="size-4" />}
+                    onChange={setModel}
+                    placeholder="qwen/qwen4-35b-a3b"
+                    value={model}
+                  />
+                  <div className="sm:col-span-2">
+                    <Input
+                      label={repo.provider?.hasApiKey ? 'API Key (saved · enter new value to rotate)' : 'API Key'}
+                      leftIcon={<KeyRound className="size-4" />}
+                      onChange={setApiKey}
+                      placeholder={repo.provider?.hasApiKey ? '••••••••••••••••' : 'sk-...'}
+                      type="password"
+                      value={apiKey}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {error && (
+                <p className="text-xs text-destructive">{error}</p>
+              )}
+
+              <div className="flex items-center justify-between gap-3">
+                <div className="text-xs text-muted-foreground">
+                  {savedNotice ? 'Saved.' : 'Changes apply immediately to webhooks and GitHub Actions OIDC.'}
+                </div>
+                <Button disabled={saving} onClick={handleSave} size="sm" variant="primary">
+                  {saving ? 'Saving...' : 'Save'}
+                </Button>
+              </div>
+
+              <div className="space-y-2 border-t border-border pt-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-muted-foreground">
+                    Use in GitHub Actions (OIDC · no secrets required)
+                  </span>
+                  <CopyButton
+                    labels={{ copied: 'Copied', copy: 'Copy YAML' }}
+                    showLabel
+                    value={buildActionsSnippet(baseUrl, oidcAudience)}
+                  />
+                </div>
+                <pre className="overflow-x-auto rounded-xl border border-border bg-zinc-950 p-3 font-mono text-[11px] leading-relaxed text-zinc-100">
+                  <code>{buildActionsSnippet(baseUrl, oidcAudience)}</code>
+                </pre>
+              </div>
+            </CardContent>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </Card>
+  )
 }
 
 function runBadgeStatus(run: Pick<RunRecord, 'conclusion' | 'status'>) {
