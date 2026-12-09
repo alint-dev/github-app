@@ -249,10 +249,13 @@ export function createApp(
 
     const code = c.req.query('code')
     const state = c.req.query('state')
+    const setupAction = c.req.query('setup_action')
+    const installationId = c.req.query('installation_id')
     const expectedState = getCookie(c, stateCookieName)
     deleteCookie(c, stateCookieName, { path: '/' })
 
-    if (!code || !verifyOAuthState(expectedState, state)) {
+    const isInstallFlow = (setupAction === 'install' || setupAction === 'update') && Boolean(installationId) && !state && !expectedState
+    if (!code || (!isInstallFlow && !verifyOAuthState(expectedState, state))) {
       return c.text('Invalid OAuth state or missing code.', 400)
     }
 
