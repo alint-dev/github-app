@@ -2,17 +2,30 @@ import process from 'node:process'
 
 import { serve } from '@hono/node-server'
 
-import { createApp } from './app'
+import { createApp, registerWebhookHandlers } from './app'
 import { loadConfig, writeProviderConfig } from './config'
+import { createGitHubApp } from './github'
 import { PullRequestRunner } from './runner'
 
 async function main(): Promise<void> {
   const config = loadConfig()
   const configPath = await writeProviderConfig(config)
-  console.info(`[alint-github-app] Provider config written to ${configPath}`)
+  if (configPath) {
+    console.info(`[alint-github-app] Provider config written to ${configPath}`)
+  }
 
-  const runner = new PullRequestRunner(config)
-  const app = createApp(config, runner)
+  let githubApp
+  let runner
+  if (config.github) {
+    githubApp = createGitHubApp(config.github, config)
+    runner = new PullRequestRunner(config, githubApp)
+    registerWebhookHandlers(githubApp, runner)
+  }
+  else {
+    console.warn('[alint-github-app] Starting in setup mode. Visit /setup to create a GitHub App.')
+  }
+
+  const app = createApp(config, { githubApp, runner })
 
   serve({
     fetch: app.fetch,

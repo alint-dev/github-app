@@ -1,13 +1,16 @@
+import type { App } from 'octokit'
+
 import type { AppConfig } from './config'
-import type { RepositoryContext } from './github-api'
+import type { Conclusion, Finding } from './findings'
 import type { RunResult } from './output'
+
+import { randomUUID } from 'node:crypto'
 
 import { relative, resolve } from 'pathe'
 
 import { filterToChangedLines, toChangedLines } from './changes'
 import { formatSummary, formatTitle, formatUsage, toAnnotations, toConclusion, toFindings } from './findings'
-import { completeCheckRun, createInProgressCheckRun, listPullRequestFiles, publishSummaryComment } from './github-api'
-import { createInstallationToken } from './github-auth'
+import { completeCheckRun, createInProgressCheckRun, getInstallationToken, listPullRequestFiles, publishSummaryComment, splitRepository } from './github'
 import { runAlint, warmupModelEndpoint } from './lint'
 import { hasAlintConfig, preparePullRequestWorkspace } from './workspace'
 
@@ -19,12 +22,33 @@ export interface PullRequestJob {
   repository: string
 }
 
+export interface RunRecord {
+  conclusion?: Conclusion
+  error?: string
+  findings: Finding[]
+  finishedAt?: string
+  headSha: string
+  id: string
+  pullNumber: number
+  repository: string
+  startedAt: string
+  status: 'completed' | 'failed' | 'in_progress' | 'superseded'
+  title: string
+  usage?: string
+}
+
+const maxHistoryEntries = 100
+
 export class PullRequestRunner {
   private readonly activeRuns = new Map<string, AbortController>()
+  private readonly history: RunRecord[] = []
 
-  constructor(private readonly config: AppConfig) {}
+  constructor(
+    private readonly config: AppConfig,
+    private readonly githubApp: App,
+  ) {}
 
-  enqueue(job: PullRequestJob): void {
+  enqueue(job: PullRequestJob): string {
     const key = `${job.repository}#${job.pullNumber}`
     const previous = this.activeRuns.get(key)
     if (previous) {
@@ -34,7 +58,20 @@ export class PullRequestRunner {
     const controller = new AbortController()
     this.activeRuns.set(key, controller)
 
-    void this.execute(job, controller.signal)
+    const record: RunRecord = {
+      findings: [],
+      headSha: job.headSha,
+      id: randomUUID(),
+      pullNumber: job.pullNumber,
+      repository: job.repository,
+      startedAt: new Date().toISOString(),
+      status: 'in_progress',
+      title: 'Running',
+    }
+
+    this.recordRun(record)
+
+    void this.execute(job, record, controller.signal)
       .catch((error) => {
         if (controller.signal.aborted) {
           return
@@ -46,23 +83,28 @@ export class PullRequestRunner {
           this.activeRuns.delete(key)
         }
       })
+
+    return record.id
   }
 
-  private async execute(job: PullRequestJob, signal: AbortSignal): Promise<void> {
-    const token = await createInstallationToken(
-      this.config.githubApiUrl,
-      this.config.appId,
-      this.config.privateKey,
-      job.installationId,
-    )
+  getRun(id: string): RunRecord | undefined {
+    return this.history.find(entry => entry.id === id)
+  }
 
-    const repository: RepositoryContext = {
-      apiUrl: this.config.githubApiUrl,
-      repository: job.repository,
-      token,
+  listRuns(repositories?: ReadonlySet<string>): RunRecord[] {
+    if (!repositories) {
+      return [...this.history]
     }
+    return this.history.filter(entry => repositories.has(entry.repository))
+  }
 
-    const checkRunId = await createInProgressCheckRun(repository, {
+  private async execute(job: PullRequestJob, record: RunRecord, signal: AbortSignal): Promise<void> {
+    const octokit = await this.githubApp.getInstallationOctokit(job.installationId)
+    const target = splitRepository(job.repository)
+    const detailsUrl = this.config.appBaseUrl ? `${this.config.appBaseUrl}/runs/${record.id}` : undefined
+
+    const checkRunId = await createInProgressCheckRun(octokit, target, {
+      detailsUrl,
       name: this.config.checkName,
       sha: job.headSha,
     })
@@ -70,7 +112,10 @@ export class PullRequestRunner {
     let cleanup: (() => Promise<void>) | undefined
 
     try {
-      const changedFiles = await listPullRequestFiles(repository, job.pullNumber)
+      const [changedFiles, cloneToken] = await Promise.all([
+        listPullRequestFiles(octokit, target, job.pullNumber),
+        getInstallationToken(octokit),
+      ])
       const changedLines = toChangedLines(changedFiles)
 
       const workspace = await preparePullRequestWorkspace({
@@ -81,17 +126,23 @@ export class PullRequestRunner {
         repository: job.repository,
         serverUrl: this.config.githubServerUrl,
         signal,
-        token,
+        token: cloneToken,
         workRoot: this.config.workRoot,
       })
       cleanup = workspace.cleanup
 
       if (!hasAlintConfig(workspace.repoDir)) {
-        await completeCheckRun(repository, checkRunId, {
+        record.conclusion = 'neutral'
+        record.finishedAt = new Date().toISOString()
+        record.status = 'completed'
+        record.title = 'Skipped (no alint config)'
+
+        await completeCheckRun(octokit, target, checkRunId, {
           annotations: [],
           conclusion: 'neutral',
+          detailsUrl,
           summary: `No \`alint.config.*\` found on base branch \`${job.baseRef}\`.`,
-          title: 'Skipped (no alint config)',
+          title: record.title,
         })
         return
       }
@@ -101,7 +152,9 @@ export class PullRequestRunner {
         result = { diagnostics: [], usage: { inputTokens: 0, outputTokens: 0 } }
       }
       else {
-        await warmupModelEndpoint(this.config.providerEndpoint, this.config.apiKey, signal)
+        if (this.config.providerEndpoint && this.config.apiKey) {
+          await warmupModelEndpoint(this.config.providerEndpoint, this.config.apiKey, signal)
+        }
         result = await runAlint(this.config.alintCommand, workspace.targets, workspace.repoDir, signal)
         await workspace.saveCache()
       }
@@ -113,30 +166,46 @@ export class PullRequestRunner {
       const toRepositoryPath = (filePath: string) => relative(workspace.repoDir, resolve(workspace.repoDir, filePath))
       const diagnostics = filterToChangedLines(result.diagnostics, changedLines, toRepositoryPath)
       const findings = toFindings(diagnostics, toRepositoryPath)
+      const conclusion = toConclusion(findings)
       const title = formatTitle(findings)
+      const usage = formatUsage(result)
       const summary = formatSummary(findings, {
         repository: job.repository,
         serverUrl: this.config.githubServerUrl,
         sha: job.headSha,
-        usage: formatUsage(result),
+        usage,
       })
 
-      await completeCheckRun(repository, checkRunId, {
+      record.conclusion = conclusion
+      record.findings = findings
+      record.finishedAt = new Date().toISOString()
+      record.status = 'completed'
+      record.title = title
+      record.usage = usage
+
+      await completeCheckRun(octokit, target, checkRunId, {
         annotations: toAnnotations(findings),
-        conclusion: toConclusion(findings),
+        conclusion,
+        detailsUrl,
         summary,
         title,
       })
 
-      await publishSummaryComment(repository, job.pullNumber, summary, findings.length > 0)
+      await publishSummaryComment(octokit, target, job.pullNumber, summary, findings.length > 0)
 
       console.info(`[alint-github-app] Published ${title.toLowerCase()} to ${job.repository}#${job.pullNumber}@${job.headSha.slice(0, 7)}.`)
     }
     catch (error) {
       if (signal.aborted) {
-        await completeCheckRun(repository, checkRunId, {
+        record.conclusion = 'neutral'
+        record.finishedAt = new Date().toISOString()
+        record.status = 'superseded'
+        record.title = 'Superseded'
+
+        await completeCheckRun(octokit, target, checkRunId, {
           annotations: [],
           conclusion: 'neutral',
+          detailsUrl,
           summary: 'Superseded by a newer commit on this pull request.',
           title: 'Superseded',
         }).catch(() => {})
@@ -144,9 +213,16 @@ export class PullRequestRunner {
       }
 
       const message = error instanceof Error ? error.message : String(error)
-      await completeCheckRun(repository, checkRunId, {
+      record.conclusion = 'failure'
+      record.error = message
+      record.finishedAt = new Date().toISOString()
+      record.status = 'failed'
+      record.title = 'Run failed'
+
+      await completeCheckRun(octokit, target, checkRunId, {
         annotations: [],
         conclusion: 'failure',
+        detailsUrl,
         summary: `alint failed to complete this run:\n\n\`\`\`\n${message}\n\`\`\``,
         title: 'Run failed',
       }).catch(() => {})
@@ -155,6 +231,13 @@ export class PullRequestRunner {
     }
     finally {
       await cleanup?.()
+    }
+  }
+
+  private recordRun(record: RunRecord): void {
+    this.history.unshift(record)
+    if (this.history.length > maxHistoryEntries) {
+      this.history.length = maxHistoryEntries
     }
   }
 }

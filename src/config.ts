@@ -5,40 +5,54 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 
 import { join, resolve } from 'pathe'
-import { minLength, nonEmpty, object, optional, parse, pipe, string, transform } from 'valibot'
+import { object, optional, parse, pipe, string, transform } from 'valibot'
 
 export interface AppConfig {
   alintCommand: string
-  apiKey: string
-  appId: string
+  apiKey?: string
+  appBaseUrl?: string
   checkName: string
+  github?: GitHubAppCredentials
   githubApiUrl: string
   githubServerUrl: string
   host: string
   port: number
-  privateKey: string
   providerConfig?: string
-  providerEndpoint: string
+  providerEndpoint?: string
   providerModel: string
-  webhookSecret: string
+  sessionSecret?: string
   workRoot: string
 }
 
+export interface GitHubAppCredentials {
+  appId: string
+  appSlug?: string
+  clientId?: string
+  clientSecret?: string
+  privateKey: string
+  webhookSecret: string
+}
+
 const envSchema = object({
-  ALINT_API_KEY: pipe(string(), nonEmpty()),
+  ALINT_API_KEY: optional(string()),
   ALINT_CHECK_NAME: optional(string()),
   ALINT_COMMAND: optional(string()),
   ALINT_PROVIDER_CONFIG: optional(string()),
-  ALINT_PROVIDER_ENDPOINT: pipe(string(), nonEmpty()),
+  ALINT_PROVIDER_ENDPOINT: optional(string()),
   ALINT_PROVIDER_MODEL: optional(string()),
   ALINT_WORK_ROOT: optional(string()),
+  APP_BASE_URL: optional(string()),
   GITHUB_API_URL: optional(string()),
-  GITHUB_APP_ID: pipe(string(), nonEmpty()),
-  GITHUB_PRIVATE_KEY: pipe(string(), minLength(1)),
+  GITHUB_APP_ID: optional(string()),
+  GITHUB_APP_SLUG: optional(string()),
+  GITHUB_CLIENT_ID: optional(string()),
+  GITHUB_CLIENT_SECRET: optional(string()),
+  GITHUB_PRIVATE_KEY: optional(string()),
   GITHUB_SERVER_URL: optional(string()),
-  GITHUB_WEBHOOK_SECRET: pipe(string(), nonEmpty()),
+  GITHUB_WEBHOOK_SECRET: optional(string()),
   HOST: optional(string()),
   PORT: optional(pipe(string(), transform(v => Number(v)))),
+  SESSION_SECRET: optional(string()),
 })
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -49,21 +63,36 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error(`Invalid PORT: ${env.PORT}`)
   }
 
+  const appId = nonEmpty(parsed.GITHUB_APP_ID)
+  const privateKey = nonEmpty(parsed.GITHUB_PRIVATE_KEY)
+  const webhookSecret = nonEmpty(parsed.GITHUB_WEBHOOK_SECRET)
+
+  const github: GitHubAppCredentials | undefined = appId && privateKey && webhookSecret
+    ? {
+        appId,
+        appSlug: nonEmpty(parsed.GITHUB_APP_SLUG),
+        clientId: nonEmpty(parsed.GITHUB_CLIENT_ID),
+        clientSecret: nonEmpty(parsed.GITHUB_CLIENT_SECRET),
+        privateKey: normalizePrivateKey(privateKey),
+        webhookSecret,
+      }
+    : undefined
+
   return {
-    alintCommand: parsed.ALINT_COMMAND?.trim() || resolve(process.cwd(), 'node_modules/.bin/alint'),
-    apiKey: parsed.ALINT_API_KEY.trim(),
-    appId: parsed.GITHUB_APP_ID.trim(),
-    checkName: parsed.ALINT_CHECK_NAME?.trim() || 'alint',
-    githubApiUrl: (parsed.GITHUB_API_URL?.trim() || 'https://api.github.com').replace(/\/+$/u, ''),
-    githubServerUrl: (parsed.GITHUB_SERVER_URL?.trim() || 'https://github.com').replace(/\/+$/u, ''),
-    host: parsed.HOST?.trim() || '0.0.0.0',
+    alintCommand: nonEmpty(parsed.ALINT_COMMAND) ?? resolve(process.cwd(), 'node_modules/.bin/alint'),
+    apiKey: nonEmpty(parsed.ALINT_API_KEY),
+    appBaseUrl: nonEmpty(parsed.APP_BASE_URL)?.replace(/\/+$/u, ''),
+    checkName: nonEmpty(parsed.ALINT_CHECK_NAME) ?? 'alint',
+    github,
+    githubApiUrl: (nonEmpty(parsed.GITHUB_API_URL) ?? 'https://api.github.com').replace(/\/+$/u, ''),
+    githubServerUrl: (nonEmpty(parsed.GITHUB_SERVER_URL) ?? 'https://github.com').replace(/\/+$/u, ''),
+    host: nonEmpty(parsed.HOST) ?? '0.0.0.0',
     port,
-    privateKey: normalizePrivateKey(parsed.GITHUB_PRIVATE_KEY),
-    providerConfig: parsed.ALINT_PROVIDER_CONFIG?.trim() || undefined,
-    providerEndpoint: parsed.ALINT_PROVIDER_ENDPOINT.trim().replace(/\/+$/u, ''),
-    providerModel: parsed.ALINT_PROVIDER_MODEL?.trim() || 'qwen/qwen4-35b-a3b',
-    webhookSecret: parsed.GITHUB_WEBHOOK_SECRET.trim(),
-    workRoot: parsed.ALINT_WORK_ROOT?.trim() || join(tmpdir(), 'alint-github-app'),
+    providerConfig: nonEmpty(parsed.ALINT_PROVIDER_CONFIG),
+    providerEndpoint: nonEmpty(parsed.ALINT_PROVIDER_ENDPOINT)?.replace(/\/+$/u, ''),
+    providerModel: nonEmpty(parsed.ALINT_PROVIDER_MODEL) ?? 'qwen/qwen4-35b-a3b',
+    sessionSecret: nonEmpty(parsed.SESSION_SECRET) ?? webhookSecret,
+    workRoot: nonEmpty(parsed.ALINT_WORK_ROOT) ?? join(tmpdir(), 'alint-github-app'),
   }
 }
 
@@ -82,9 +111,13 @@ export function normalizePrivateKey(raw: string): string {
   return trimmed
 }
 
-export function renderProviderConfig(config: Pick<AppConfig, 'apiKey' | 'providerConfig' | 'providerEndpoint' | 'providerModel'>): string {
+export function renderProviderConfig(config: Pick<AppConfig, 'apiKey' | 'providerConfig' | 'providerEndpoint' | 'providerModel'>): string | undefined {
   if (config.providerConfig) {
     return `${config.providerConfig}\n`
+  }
+
+  if (!config.providerEndpoint || !config.apiKey) {
+    return undefined
   }
 
   return [
@@ -106,13 +139,23 @@ export function renderProviderConfig(config: Pick<AppConfig, 'apiKey' | 'provide
   ].join('\n')
 }
 
-export async function writeProviderConfig(config: AppConfig, env: NodeJS.ProcessEnv = process.env): Promise<string> {
+export async function writeProviderConfig(config: AppConfig, env: NodeJS.ProcessEnv = process.env): Promise<string | undefined> {
+  const rendered = renderProviderConfig(config)
+  if (!rendered) {
+    return undefined
+  }
+
   const baseDir = env.XDG_CONFIG_HOME || join(homedir(), '.config')
   const configDir = join(baseDir, 'alint')
   const configPath = join(configDir, 'config.toml')
 
   await mkdir(configDir, { recursive: true })
-  await writeFile(configPath, renderProviderConfig(config), { mode: 0o600 })
+  await writeFile(configPath, rendered, { mode: 0o600 })
 
   return configPath
+}
+
+function nonEmpty(value: string | undefined): string | undefined {
+  const trimmed = value?.trim()
+  return trimmed || undefined
 }
