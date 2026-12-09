@@ -136,6 +136,7 @@ export function App() {
   const [userApiKey, setUserApiKey] = useState('')
   const [savingUser, setSavingUser] = useState(false)
   const [userSaved, setUserSaved] = useState(false)
+  const [setupOrg, setSetupOrg] = useState('alint-dev')
 
   const navigate = (path: string) => {
     window.history.pushState({}, '', path)
@@ -292,40 +293,42 @@ export function App() {
               <img alt="alint" className="size-16" src="/alint-logo.svg" />
 
               <h1 className="mt-5 text-2xl font-semibold tracking-tight">
-                Connect with GitHub
+                {status?.oauthEnabled ? 'Connect with GitHub' : 'Set up alint GitHub App'}
               </h1>
               <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                Configure model providers per account or repository and pull them directly from GitHub Actions via OIDC.
+                {status?.oauthEnabled
+                  ? 'Configure model providers per account or repository and pull them directly from GitHub Actions via OIDC.'
+                  : 'Register a public GitHub App under your organization once, then save the generated credentials to .env.'}
               </p>
 
-              <div className="mt-7 flex flex-col items-center gap-3">
+              <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
                 {status?.oauthEnabled
                   ? (
-                      <a href="/auth/login">
-                        <Button size="lg" type="button" variant="primary">
-                          <Icon className="size-4.5" icon="mingcute:github-fill" />
-                          Connect with GitHub
-                          <Icon className="size-4" icon="mingcute:arrow-right-up-line" />
-                        </Button>
-                      </a>
-                    )
-                  : manifest
-                    ? (
-                        <form action={manifest.actionUrl} method="post">
-                          <input name="manifest" type="hidden" value={JSON.stringify(manifest.manifest)} />
-                          <Button size="lg" type="submit" variant="primary">
+                      <>
+                        <a href="/auth/login">
+                          <Button size="lg" type="button" variant="primary">
                             <Icon className="size-4.5" icon="mingcute:github-fill" />
                             Connect with GitHub
                             <Icon className="size-4" icon="mingcute:arrow-right-up-line" />
                           </Button>
-                        </form>
-                      )
-                    : (
-                        <Button onClick={() => navigate('/setup')} size="lg" variant="primary">
-                          <Icon className="size-4.5" icon="mingcute:github-fill" />
-                          Connect with GitHub
-                        </Button>
-                      )}
+                        </a>
+                        {status.installUrl && (
+                          <a href={status.installUrl} rel="noreferrer" target="_blank">
+                            <Button size="lg" type="button" variant="secondary">
+                              Install App
+                              <Icon className="size-4" icon="mingcute:arrow-right-up-line" />
+                            </Button>
+                          </a>
+                        )}
+                      </>
+                    )
+                  : (
+                      <Button onClick={() => navigate('/setup')} size="lg" variant="primary">
+                        <Icon className="size-4.5" icon="mingcute:github-fill" />
+                        Register under alint-dev
+                        <Icon className="size-4" icon="mingcute:arrow-right-up-line" />
+                      </Button>
+                    )}
               </div>
             </motion.div>
           )}
@@ -346,7 +349,14 @@ export function App() {
                     One-click Manifest setup creates the GitHub App with webhook and OAuth callback prefilled.
                   </CardDescription>
                 </CardHeader>
-                <CardContent className="space-y-2.5">
+                <CardContent className="space-y-3">
+                  <Input
+                    label="GitHub Organization (leave empty for personal account)"
+                    leftIcon={<Icon className="size-4" icon="mingcute:github-fill" />}
+                    onChange={setSetupOrg}
+                    placeholder="alint-dev"
+                    value={setupOrg}
+                  />
                   {[
                     { label: 'Webhook URL', value: `${manifest?.baseUrl ?? window.location.origin}/webhooks/github` },
                     { label: 'OAuth Callback', value: `${manifest?.baseUrl ?? window.location.origin}/auth/callback` },
@@ -365,11 +375,18 @@ export function App() {
                 </CardContent>
                 <CardFooter>
                   {manifest && (
-                    <form action={manifest.actionUrl} method="post">
+                    <form
+                      action={
+                        setupOrg.trim()
+                          ? `${manifest.githubServerUrl}/organizations/${encodeURIComponent(setupOrg.trim())}/settings/apps/new`
+                          : manifest.actionUrl
+                      }
+                      method="post"
+                    >
                       <input name="manifest" type="hidden" value={JSON.stringify(manifest.manifest)} />
                       <Button type="submit" variant="primary">
                         <Icon className="size-4" icon="mingcute:github-fill" />
-                        Create GitHub App on GitHub
+                        {setupOrg.trim() ? `Create App in ${setupOrg.trim()}` : 'Create GitHub App on GitHub'}
                         <Icon className="size-4" icon="mingcute:arrow-right-up-line" />
                       </Button>
                     </form>

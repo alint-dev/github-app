@@ -127,6 +127,10 @@ export function createApp(
 
   app.get('/api/manifest', (c) => {
     const baseUrl = config.appBaseUrl ?? new URL(c.req.url).origin
+    const org = c.req.query('org')?.trim()
+    const actionUrl = org
+      ? `${config.githubServerUrl}/organizations/${encodeURIComponent(org)}/settings/apps/new`
+      : `${config.githubServerUrl}/settings/apps/new`
     const manifest = {
       callback_url: `${baseUrl}/auth/callback`,
       default_events: ['pull_request'],
@@ -148,10 +152,11 @@ export function createApp(
     }
 
     return c.json({
-      actionUrl: `${config.githubServerUrl}/settings/apps/new`,
+      actionUrl,
       baseUrl,
       githubServerUrl: config.githubServerUrl,
       manifest,
+      org: org || null,
     })
   })
 
