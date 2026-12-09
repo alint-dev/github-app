@@ -491,6 +491,7 @@ export function createApp(
 
   const relativeWebRoot = relative(process.cwd(), webDistDir)
   app.use('/assets/*', serveStatic({ root: relativeWebRoot }))
+  app.use('/alint-logo.svg', serveStatic({ root: relativeWebRoot }))
 
   app.get('*', async (c) => {
     const indexPath = join(webDistDir, 'index.html')

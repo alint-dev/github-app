@@ -1,16 +1,4 @@
-import {
-  ArrowLeft,
-  ArrowUpRight,
-  CheckCircle2,
-  ChevronDown,
-  GitBranch,
-  GitPullRequest,
-  Globe,
-  KeyRound,
-  LogOut,
-  Sparkles,
-  Terminal,
-} from 'lucide-react'
+import { Icon } from '@iconify/react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useState } from 'react'
 
@@ -265,13 +253,11 @@ export function App() {
       <header className="sticky top-0 z-30 border-b border-border bg-background/80 backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-4xl items-center justify-between gap-4 px-4 sm:px-6">
           <button
-            className="flex cursor-pointer items-center gap-2.5 text-left"
+            className="flex cursor-pointer items-center gap-2 text-left"
             onClick={() => navigate(status?.user ? '/dashboard' : '/')}
             type="button"
           >
-            <span className="flex size-7 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-              <Sparkles className="size-3.5" />
-            </span>
+            <img alt="alint" className="size-7" src="/alint-logo.svg" />
             <span className="text-sm font-semibold tracking-tight">alint</span>
           </button>
 
@@ -284,7 +270,7 @@ export function App() {
                   {status.user.login}
                 </span>
                 <Button size="sm" type="submit" variant="ghost">
-                  <LogOut className="size-3.5" />
+                  <Icon className="size-4" icon="mingcute:exit-line" />
                 </Button>
               </form>
             )}
@@ -303,11 +289,9 @@ export function App() {
               key="home"
               transition={{ duration: 0.24, ease: EASE_OUT }}
             >
-              <div className="flex size-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-sm">
-                <Sparkles className="size-6" />
-              </div>
+              <img alt="alint" className="size-16" src="/alint-logo.svg" />
 
-              <h1 className="mt-6 text-2xl font-semibold tracking-tight">
+              <h1 className="mt-5 text-2xl font-semibold tracking-tight">
                 Connect with GitHub
               </h1>
               <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
@@ -319,8 +303,9 @@ export function App() {
                   ? (
                       <a href="/auth/login">
                         <Button size="lg" type="button" variant="primary">
+                          <Icon className="size-4.5" icon="mingcute:github-fill" />
                           Connect with GitHub
-                          <ArrowUpRight className="size-4" />
+                          <Icon className="size-4" icon="mingcute:arrow-right-up-line" />
                         </Button>
                       </a>
                     )
@@ -329,13 +314,15 @@ export function App() {
                         <form action={manifest.actionUrl} method="post">
                           <input name="manifest" type="hidden" value={JSON.stringify(manifest.manifest)} />
                           <Button size="lg" type="submit" variant="primary">
+                            <Icon className="size-4.5" icon="mingcute:github-fill" />
                             Connect with GitHub
-                            <ArrowUpRight className="size-4" />
+                            <Icon className="size-4" icon="mingcute:arrow-right-up-line" />
                           </Button>
                         </form>
                       )
                     : (
                         <Button onClick={() => navigate('/setup')} size="lg" variant="primary">
+                          <Icon className="size-4.5" icon="mingcute:github-fill" />
                           Connect with GitHub
                         </Button>
                       )}
@@ -381,8 +368,9 @@ export function App() {
                     <form action={manifest.actionUrl} method="post">
                       <input name="manifest" type="hidden" value={JSON.stringify(manifest.manifest)} />
                       <Button type="submit" variant="primary">
+                        <Icon className="size-4" icon="mingcute:github-fill" />
                         Create GitHub App on GitHub
-                        <ArrowUpRight className="size-4" />
+                        <Icon className="size-4" icon="mingcute:arrow-right-up-line" />
                       </Button>
                     </form>
                   )}
@@ -427,7 +415,7 @@ export function App() {
                       <a href={`${setupResult.appUrl}/installations/new`} rel="noreferrer" target="_blank">
                         <Button type="button" variant="primary">
                           Install on Repositories
-                          <ArrowUpRight className="size-4" />
+                          <Icon className="size-4" icon="mingcute:arrow-right-up-line" />
                         </Button>
                       </a>
                     </CardFooter>
@@ -462,8 +450,9 @@ export function App() {
                 {dashboard?.installUrl && (
                   <a href={dashboard.installUrl} rel="noreferrer" target="_blank">
                     <Button size="sm" type="button" variant="secondary">
+                      <Icon className="size-3.5" icon="mingcute:github-fill" />
                       Manage GitHub Repos
-                      <ArrowUpRight className="size-3.5" />
+                      <Icon className="size-3.5" icon="mingcute:arrow-right-up-line" />
                     </Button>
                   </a>
                 )}
@@ -524,14 +513,14 @@ export function App() {
                     <div className="grid gap-4 sm:grid-cols-2">
                       <Input
                         label="Provider Endpoint"
-                        leftIcon={<Globe className="size-4" />}
+                        leftIcon={<Icon className="size-4" icon="mingcute:world-2-line" />}
                         onChange={setUserEndpoint}
                         placeholder="https://api.example.com/v1"
                         value={userEndpoint}
                       />
                       <Input
                         label="Model ID"
-                        leftIcon={<Sparkles className="size-4" />}
+                        leftIcon={<Icon className="size-4" icon="mingcute:ai-line" />}
                         onChange={setUserModel}
                         placeholder="qwen/qwen4-35b-a3b"
                         value={userModel}
@@ -539,7 +528,7 @@ export function App() {
                     </div>
                     <Input
                       label={dashboard.userProvider?.hasApiKey ? 'API Key (saved · enter new value to rotate)' : 'API Key'}
-                      leftIcon={<KeyRound className="size-4" />}
+                      leftIcon={<Icon className="size-4" icon="mingcute:key-2-line" />}
                       onChange={setUserApiKey}
                       placeholder={dashboard.userProvider?.hasApiKey ? '••••••••••••••••' : 'sk-...'}
                       success={userSaved}
@@ -577,7 +566,7 @@ export function App() {
                                 type="button"
                               >
                                 <div className="flex min-w-0 items-center gap-3">
-                                  <GitPullRequest className="size-4 shrink-0 text-muted-foreground" />
+                                  <Icon className="size-4 shrink-0 text-muted-foreground" icon="mingcute:git-pull-request-line" />
                                   <div className="min-w-0">
                                     <div className="truncate font-mono text-sm font-medium">
                                       {`${run.repository}#${run.pullNumber}`}
@@ -612,7 +601,7 @@ export function App() {
               transition={{ duration: 0.22, ease: EASE_OUT }}
             >
               <Button onClick={() => navigate('/dashboard')} size="sm" variant="ghost">
-                <ArrowLeft className="size-3.5" />
+                <Icon className="size-4" icon="mingcute:arrow-left-line" />
                 Back
               </Button>
 
@@ -644,7 +633,7 @@ export function App() {
                           >
                             <Button size="sm" type="button" variant="secondary">
                               Open PR
-                              <ArrowUpRight className="size-3.5" />
+                              <Icon className="size-3.5" icon="mingcute:arrow-right-up-line" />
                             </Button>
                           </a>
                         </div>
@@ -662,7 +651,7 @@ export function App() {
                   <Card>
                     <CardHeader>
                       <CardTitle className="flex items-center gap-2">
-                        <Terminal className="size-4" />
+                        <Icon className="size-4" icon="mingcute:terminal-box-line" />
                         {`Findings (${runDetail.run.findings.length})`}
                       </CardTitle>
                     </CardHeader>
@@ -670,7 +659,7 @@ export function App() {
                       {runDetail.run.findings.length === 0
                         ? (
                             <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
-                              <CheckCircle2 className="size-4 text-emerald-500" />
+                              <Icon className="size-4 text-emerald-500" icon="mingcute:check-circle-line" />
                               No findings on changed lines.
                             </div>
                           )
@@ -805,7 +794,7 @@ function RepoConfigCard({ baseUrl, oidcAudience, onSaved, repo }: RepoConfigCard
         type="button"
       >
         <div className="flex min-w-0 items-center gap-3">
-          <GitBranch className="size-4 shrink-0 text-muted-foreground" />
+          <Icon className="size-4 shrink-0 text-muted-foreground" icon="mingcute:git-branch-line" />
           <div className="min-w-0">
             <div className="truncate font-mono text-sm font-medium text-foreground">
               {repo.fullName}
@@ -823,8 +812,9 @@ function RepoConfigCard({ baseUrl, oidcAudience, onSaved, repo }: RepoConfigCard
           <AnimatedBadge size="sm" status={enabled ? 'success' : 'neutral'}>
             {enabled ? 'Enabled' : 'Disabled'}
           </AnimatedBadge>
-          <ChevronDown
+          <Icon
             className={`size-4 text-muted-foreground transition-transform duration-200 ${expanded ? 'rotate-180' : ''}`}
+            icon="mingcute:down-line"
           />
         </div>
       </button>
@@ -856,14 +846,14 @@ function RepoConfigCard({ baseUrl, oidcAudience, onSaved, repo }: RepoConfigCard
                 <div className="grid gap-3 pt-1 sm:grid-cols-2">
                   <Input
                     label="Provider Endpoint"
-                    leftIcon={<Globe className="size-4" />}
+                    leftIcon={<Icon className="size-4" icon="mingcute:world-2-line" />}
                     onChange={setEndpoint}
                     placeholder="https://api.example.com/v1"
                     value={endpoint}
                   />
                   <Input
                     label="Model ID"
-                    leftIcon={<Sparkles className="size-4" />}
+                    leftIcon={<Icon className="size-4" icon="mingcute:ai-line" />}
                     onChange={setModel}
                     placeholder="qwen/qwen4-35b-a3b"
                     value={model}
@@ -871,7 +861,7 @@ function RepoConfigCard({ baseUrl, oidcAudience, onSaved, repo }: RepoConfigCard
                   <div className="sm:col-span-2">
                     <Input
                       label={repo.provider?.hasApiKey ? 'API Key (saved · enter new value to rotate)' : 'API Key'}
-                      leftIcon={<KeyRound className="size-4" />}
+                      leftIcon={<Icon className="size-4" icon="mingcute:key-2-line" />}
                       onChange={setApiKey}
                       placeholder={repo.provider?.hasApiKey ? '••••••••••••••••' : 'sk-...'}
                       type="password"
@@ -896,7 +886,8 @@ function RepoConfigCard({ baseUrl, oidcAudience, onSaved, repo }: RepoConfigCard
 
               <div className="space-y-2 border-t border-border pt-4">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-muted-foreground">
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                    <Icon className="size-4" icon="devicon:githubactions" />
                     Use in GitHub Actions (OIDC · no secrets required)
                   </span>
                   <CopyButton
