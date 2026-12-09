@@ -5,6 +5,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 
 import { join, resolve } from 'pathe'
+import { stringify as stringifyToml } from 'smol-toml'
 import { object, optional, parse, pipe, string, transform } from 'valibot'
 
 export interface AppConfig {
@@ -60,6 +61,12 @@ const envSchema = object({
   PORT: optional(pipe(string(), transform(v => Number(v)))),
   SESSION_SECRET: optional(string()),
 })
+
+export interface ProviderModelEntry {
+  aliases: string[]
+  capabilities: string[]
+  id: string
+}
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const parsed = parse(envSchema, env)
@@ -122,7 +129,7 @@ export function normalizePrivateKey(raw: string): string {
   return trimmed
 }
 
-export function renderProviderConfig(config: Pick<AppConfig, 'apiKey' | 'providerConfig' | 'providerEndpoint' | 'providerModel'>): string | undefined {
+export function renderProviderConfig(config: Pick<AppConfig, 'apiKey' | 'providerConfig' | 'providerEndpoint' | 'providerModel'> & { models?: readonly ProviderModelEntry[] }): string | undefined {
   if (config.providerConfig) {
     return `${config.providerConfig}\n`
   }
@@ -131,23 +138,28 @@ export function renderProviderConfig(config: Pick<AppConfig, 'apiKey' | 'provide
     return undefined
   }
 
-  return [
-    'version = 1',
-    '',
-    '[[providers]]',
-    'id = "ci"',
-    'type = "openai-compatible"',
-    `endpoint = ${JSON.stringify(config.providerEndpoint)}`,
-    '',
-    '[providers.headers]',
-    `Authorization = ${JSON.stringify(`Bearer ${config.apiKey}`)}`,
-    '',
-    '[[providers.models]]',
-    `id = ${JSON.stringify(config.providerModel)}`,
-    'aliases = ["default"]',
-    'capabilities = ["tool-call"]',
-    '',
-  ].join('\n')
+  const models: readonly ProviderModelEntry[] = config.models && config.models.length > 0
+    ? config.models
+    : [{ aliases: ['default'], capabilities: ['tool-call'], id: config.providerModel }]
+
+  return `${stringifyToml({
+    providers: [
+      {
+        endpoint: config.providerEndpoint,
+        headers: {
+          Authorization: `Bearer ${config.apiKey}`,
+        },
+        id: 'ci',
+        models: models.map(model => ({
+          ...(model.aliases.length > 0 ? { aliases: model.aliases } : {}),
+          ...(model.capabilities.length > 0 ? { capabilities: model.capabilities } : {}),
+          id: model.id,
+        })),
+        type: 'openai-compatible',
+      },
+    ],
+    version: 1,
+  })}\n`
 }
 
 export async function writeProviderConfig(config: AppConfig, env: NodeJS.ProcessEnv = process.env): Promise<string | undefined> {

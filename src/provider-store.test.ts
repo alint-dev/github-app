@@ -41,7 +41,10 @@ describe('provider store and GitHub Actions OIDC endpoint', () => {
       apiKey: 'repo-key',
       enabled: true,
       endpoint: 'https://repo.example.com/v1',
-      model: 'repo-model',
+      models: [
+        { aliases: ['default'], capabilities: ['tool-call'], id: 'repo-model' },
+        { aliases: ['fast'], capabilities: ['tool-call'], id: 'repo-fast-model' },
+      ],
       useUserDefault: false,
     })
 
@@ -52,8 +55,28 @@ describe('provider store and GitHub Actions OIDC endpoint', () => {
     })
     expect(fromRepo.source).toBe('repo')
     expect(fromRepo.model).toBe('repo-model')
+    expect(fromRepo.models).toHaveLength(2)
     expect(fromRepo.providerConfigToml).toContain('https://repo.example.com/v1')
     expect(fromRepo.providerConfigToml).toContain('Bearer repo-key')
+    expect(fromRepo.providerConfigToml).toContain('repo-fast-model')
+  })
+
+  it('resolves org repo to configuring user default provider via configuredByUserId', async () => {
+    const store = new MemoryProviderStore('enc-secret')
+    await store.upsertUserProvider(42, 'nekomeowww', {
+      apiKey: 'personal-key',
+      endpoint: 'https://modal.example.com/v1',
+      models: [{ aliases: ['default'], capabilities: ['tool-call'], id: 'qwen/qwen4-35b-a3b' }],
+    })
+    await store.bindDefaultReposForUser(42, [{ fullName: 'moeru-ai/airi', ownerLogin: 'moeru-ai' }])
+
+    const resolved = await store.resolveEffectiveProvider({
+      fallback: { providerModel: 'qwen/qwen4-35b-a3b' },
+      ownerLogin: 'moeru-ai',
+      repoFullName: 'moeru-ai/airi',
+    })
+    expect(resolved.source).toBe('user')
+    expect(resolved.providerConfigToml).toContain('https://modal.example.com/v1')
   })
 
   it('serves repository provider TOML to verified GitHub Actions OIDC JWTs', async () => {

@@ -16,7 +16,7 @@ import { serveStatic } from '@hono/node-server/serve-static'
 import { Hono } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { join, relative, resolve } from 'pathe'
-import { boolean, nullable, number, object, optional, parse, string } from 'valibot'
+import { array, boolean, nullable, number, object, optional, parse, string } from 'valibot'
 
 import { verifyGitHubActionsOidc } from './oidc'
 import { MemoryProviderStore } from './provider-store'
@@ -62,10 +62,17 @@ const manifestConversionSchema = object({
   webhook_secret: optional(string()),
 })
 
+const modelEntrySchema = object({
+  aliases: array(string()),
+  capabilities: array(string()),
+  id: string(),
+})
+
 const userProviderInputSchema = object({
   apiKey: optional(nullable(string())),
   endpoint: optional(nullable(string())),
   model: optional(nullable(string())),
+  models: optional(nullable(array(modelEntrySchema))),
   providerConfig: optional(nullable(string())),
 })
 
@@ -75,6 +82,7 @@ const repoProviderInputSchema = object({
   enabled: optional(boolean()),
   endpoint: optional(nullable(string())),
   model: optional(nullable(string())),
+  models: optional(nullable(array(modelEntrySchema))),
   providerConfig: optional(nullable(string())),
   useUserDefault: optional(boolean()),
 })
@@ -370,6 +378,30 @@ export function createApp(
 
     const input = parse(userProviderInputSchema, await c.req.json())
     const saved = await providerStore.upsertUserProvider(session.userId, session.login, input)
+
+    // Bind unconfigured installation repos to this user so org repos inherit their default provider.
+    if (oauthEnabled && githubApp) {
+      try {
+        const userOctokit = await githubApp.oauth.getUserOctokit({ token: session.token })
+        const { data: installationsData } = await userOctokit.rest.apps.listInstallationsForAuthenticatedUser({ per_page: 50 })
+        const reposToBind: Array<{ fullName: string, ownerLogin: string }> = []
+        for (const installation of installationsData.installations) {
+          const { data: reposData } = await userOctokit.rest.apps.listInstallationReposForAuthenticatedUser({
+            installation_id: installation.id,
+            per_page: 100,
+          })
+          for (const repo of reposData.repositories) {
+            reposToBind.push({
+              fullName: repo.full_name,
+              ownerLogin: repo.owner.login,
+            })
+          }
+        }
+        await providerStore.bindDefaultReposForUser(session.userId, reposToBind)
+      }
+      catch {}
+    }
+
     return c.json({ provider: saved })
   })
 
@@ -395,7 +427,10 @@ export function createApp(
     }
 
     const input = parse(repoProviderInputSchema, await c.req.json())
-    const saved = await providerStore.upsertRepoProvider(repoFullName, owner, input)
+    const saved = await providerStore.upsertRepoProvider(repoFullName, owner, {
+      ...input,
+      configuredByUserId: session.userId,
+    })
     return c.json({ provider: saved })
   })
 

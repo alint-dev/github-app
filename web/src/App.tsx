@@ -52,6 +52,18 @@ interface ManifestResponse {
   manifest: Record<string, unknown>
 }
 
+interface ModelDraft {
+  aliases: string
+  capabilities: string
+  id: string
+}
+
+interface ProviderModelEntry {
+  aliases: string[]
+  capabilities: string[]
+  id: string
+}
+
 interface RepoConfigCardProps {
   baseUrl: string
   oidcAudience: string
@@ -66,6 +78,7 @@ interface RepoProviderView {
   hasApiKey: boolean
   hasProviderConfig: boolean
   model: null | string
+  models: ProviderModelEntry[]
   ownerLogin: string
   repoFullName: string
   updatedAt: string
@@ -117,6 +130,7 @@ interface UserProviderView {
   hasProviderConfig: boolean
   login: string
   model: null | string
+  models: ProviderModelEntry[]
   updatedAt: string
 }
 
@@ -132,7 +146,7 @@ export function App() {
   const [runError, setRunError] = useState<null | string>(null)
 
   const [userEndpoint, setUserEndpoint] = useState('')
-  const [userModel, setUserModel] = useState('')
+  const [userModels, setUserModels] = useState<ModelDraft[]>(() => toModelDrafts(undefined))
   const [userApiKey, setUserApiKey] = useState('')
   const [savingUser, setSavingUser] = useState(false)
   const [userSaved, setUserSaved] = useState(false)
@@ -198,7 +212,7 @@ export function App() {
           if (data) {
             setDashboard(data)
             setUserEndpoint(data.userProvider?.endpoint ?? '')
-            setUserModel(data.userProvider?.model ?? '')
+            setUserModels(toModelDrafts(data.userProvider?.models, data.userProvider?.model))
           }
         })
         .catch((err: unknown) => {
@@ -230,7 +244,7 @@ export function App() {
         body: JSON.stringify({
           apiKey: userApiKey.trim() ? userApiKey.trim() : undefined,
           endpoint: userEndpoint,
-          model: userModel,
+          models: fromModelDrafts(userModels),
         }),
         headers: { 'Content-Type': 'application/json' },
         method: 'PUT',
@@ -536,22 +550,16 @@ export function App() {
                         value={userEndpoint}
                       />
                       <Input
-                        label="Model ID"
-                        leftIcon={<Icon className="size-4" icon="mingcute:ai-line" />}
-                        onChange={setUserModel}
-                        placeholder="qwen/qwen4-35b-a3b"
-                        value={userModel}
+                        label={dashboard.userProvider?.hasApiKey ? 'API Key (saved · enter to rotate)' : 'API Key'}
+                        leftIcon={<Icon className="size-4" icon="mingcute:key-2-line" />}
+                        onChange={setUserApiKey}
+                        placeholder={dashboard.userProvider?.hasApiKey ? '••••••••••••••••' : 'sk-...'}
+                        success={userSaved}
+                        type="password"
+                        value={userApiKey}
                       />
                     </div>
-                    <Input
-                      label={dashboard.userProvider?.hasApiKey ? 'API Key (saved · enter new value to rotate)' : 'API Key'}
-                      leftIcon={<Icon className="size-4" icon="mingcute:key-2-line" />}
-                      onChange={setUserApiKey}
-                      placeholder={dashboard.userProvider?.hasApiKey ? '••••••••••••••••' : 'sk-...'}
-                      success={userSaved}
-                      type="password"
-                      value={userApiKey}
-                    />
+                    <ModelListEditor models={userModels} onChange={setUserModels} />
                   </CardContent>
                   <CardFooter className="justify-between">
                     <span className="text-xs text-muted-foreground">
@@ -739,6 +747,88 @@ function buildActionsSnippet(baseUrl: string, audience: string): string {
   ].join('\n')
 }
 
+function fromModelDrafts(drafts: readonly ModelDraft[]): ProviderModelEntry[] {
+  return drafts
+    .map(d => ({
+      aliases: d.aliases.split(',').map(s => s.trim()).filter(Boolean),
+      capabilities: d.capabilities.split(',').map(s => s.trim()).filter(Boolean),
+      id: d.id.trim(),
+    }))
+    .filter(m => m.id.length > 0)
+}
+
+function ModelListEditor({
+  models,
+  onChange,
+}: {
+  models: ModelDraft[]
+  onChange: (next: ModelDraft[]) => void
+}) {
+  return (
+    <div className="space-y-2.5">
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-medium text-muted-foreground">Models</span>
+        <Button
+          onClick={() => onChange([...models, { aliases: '', capabilities: 'tool-call', id: '' }])}
+          size="sm"
+          type="button"
+          variant="ghost"
+        >
+          <Icon className="size-3.5" icon="mingcute:add-line" />
+          Add model
+        </Button>
+      </div>
+      <div className="space-y-2">
+        {models.map((item, idx) => (
+          <div className="grid items-end gap-2 rounded-xl border border-border bg-muted/30 p-3 sm:grid-cols-[1fr_140px_140px_auto]" key={idx}>
+            <Input
+              label="Model ID"
+              leftIcon={<Icon className="size-4" icon="mingcute:ai-line" />}
+              onChange={(val) => {
+                const next = [...models]
+                next[idx] = { ...item, id: val }
+                onChange(next)
+              }}
+              placeholder="qwen/qwen4-35b-a3b"
+              value={item.id}
+            />
+            <Input
+              label="Aliases"
+              onChange={(val) => {
+                const next = [...models]
+                next[idx] = { ...item, aliases: val }
+                onChange(next)
+              }}
+              placeholder="default, fast"
+              value={item.aliases}
+            />
+            <Input
+              label="Capabilities"
+              onChange={(val) => {
+                const next = [...models]
+                next[idx] = { ...item, capabilities: val }
+                onChange(next)
+              }}
+              placeholder="tool-call"
+              value={item.capabilities}
+            />
+            <Button
+              aria-label="Remove model"
+              disabled={models.length <= 1}
+              onClick={() => onChange(models.filter((_, i) => i !== idx))}
+              size="icon"
+              type="button"
+              variant="ghost"
+            >
+              <Icon className="size-4 text-muted-foreground" icon="mingcute:delete-2-line" />
+            </Button>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 function parseRoute(pathname: string, search: string): Route {
   if (pathname === '/setup') {
     return { kind: 'setup' }
@@ -761,7 +851,7 @@ function RepoConfigCard({ baseUrl, oidcAudience, onSaved, repo }: RepoConfigCard
   const [enabled, setEnabled] = useState(repo.provider?.enabled ?? true)
   const [useUserDefault, setUseUserDefault] = useState(repo.provider?.useUserDefault ?? true)
   const [endpoint, setEndpoint] = useState(repo.provider?.endpoint ?? '')
-  const [model, setModel] = useState(repo.provider?.model ?? '')
+  const [models, setModels] = useState<ModelDraft[]>(() => toModelDrafts(repo.provider?.models, repo.provider?.model))
   const [apiKey, setApiKey] = useState('')
   const [saving, setSaving] = useState(false)
   const [savedNotice, setSavedNotice] = useState(false)
@@ -778,7 +868,7 @@ function RepoConfigCard({ baseUrl, oidcAudience, onSaved, repo }: RepoConfigCard
           apiKey: apiKey.trim() ? apiKey.trim() : undefined,
           enabled,
           endpoint: useUserDefault ? null : endpoint,
-          model: useUserDefault ? null : model,
+          models: useUserDefault ? null : fromModelDrafts(models),
           useUserDefault,
         }),
         headers: { 'Content-Type': 'application/json' },
@@ -803,6 +893,8 @@ function RepoConfigCard({ baseUrl, oidcAudience, onSaved, repo }: RepoConfigCard
     }
   }
 
+  const activeModelsCount = fromModelDrafts(models).length
+
   return (
     <Card>
       <button
@@ -820,7 +912,7 @@ function RepoConfigCard({ baseUrl, oidcAudience, onSaved, repo }: RepoConfigCard
               {useUserDefault
                 ? 'Using default provider'
                 : endpoint
-                  ? `Custom · ${model || 'default model'}`
+                  ? `Custom · ${activeModelsCount} ${activeModelsCount === 1 ? 'model' : 'models'}`
                   : 'Custom provider'}
             </div>
           </div>
@@ -860,24 +952,17 @@ function RepoConfigCard({ baseUrl, oidcAudience, onSaved, repo }: RepoConfigCard
               </div>
 
               {!useUserDefault && (
-                <div className="grid gap-3 pt-1 sm:grid-cols-2">
-                  <Input
-                    label="Provider Endpoint"
-                    leftIcon={<Icon className="size-4" icon="mingcute:world-2-line" />}
-                    onChange={setEndpoint}
-                    placeholder="https://api.example.com/v1"
-                    value={endpoint}
-                  />
-                  <Input
-                    label="Model ID"
-                    leftIcon={<Icon className="size-4" icon="mingcute:ai-line" />}
-                    onChange={setModel}
-                    placeholder="qwen/qwen4-35b-a3b"
-                    value={model}
-                  />
-                  <div className="sm:col-span-2">
+                <div className="space-y-4 pt-1">
+                  <div className="grid gap-3 sm:grid-cols-2">
                     <Input
-                      label={repo.provider?.hasApiKey ? 'API Key (saved · enter new value to rotate)' : 'API Key'}
+                      label="Provider Endpoint"
+                      leftIcon={<Icon className="size-4" icon="mingcute:world-2-line" />}
+                      onChange={setEndpoint}
+                      placeholder="https://api.example.com/v1"
+                      value={endpoint}
+                    />
+                    <Input
+                      label={repo.provider?.hasApiKey ? 'API Key (saved · enter to rotate)' : 'API Key'}
                       leftIcon={<Icon className="size-4" icon="mingcute:key-2-line" />}
                       onChange={setApiKey}
                       placeholder={repo.provider?.hasApiKey ? '••••••••••••••••' : 'sk-...'}
@@ -885,6 +970,7 @@ function RepoConfigCard({ baseUrl, oidcAudience, onSaved, repo }: RepoConfigCard
                       value={apiKey}
                     />
                   </div>
+                  <ModelListEditor models={models} onChange={setModels} />
                 </div>
               )}
 
@@ -936,4 +1022,20 @@ function runBadgeStatus(run: Pick<RunRecord, 'conclusion' | 'status'>) {
     return 'loading' as const
   }
   return 'neutral' as const
+}
+
+function toModelDrafts(models: readonly ProviderModelEntry[] | undefined, fallbackModel?: null | string): ModelDraft[] {
+  if (models && models.length > 0) {
+    return models.map(m => ({
+      aliases: m.aliases.join(', '),
+      capabilities: m.capabilities.join(', '),
+      id: m.id,
+    }))
+  }
+
+  return [{
+    aliases: 'default',
+    capabilities: 'tool-call',
+    id: fallbackModel ?? '',
+  }]
 }

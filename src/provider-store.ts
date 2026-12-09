@@ -1,4 +1,4 @@
-import type { AppConfig } from './config'
+import type { AppConfig, ProviderModelEntry } from './config'
 import type { Database } from './db'
 
 import { eq, inArray } from 'drizzle-orm'
@@ -8,6 +8,7 @@ import { decryptSecret, encryptSecret } from './crypto'
 import { repoProviders, userProviders } from './db/schema'
 
 export interface ProviderStore {
+  bindDefaultReposForUser: (githubUserId: number, repos: readonly { fullName: string, ownerLogin: string }[]) => Promise<void>
   getRepoProvider: (repoFullName: string) => Promise<RepoProviderView | undefined>
   getUserProvider: (githubUserId: number) => Promise<undefined | UserProviderView>
   listRepoProviders: (repoFullNames: readonly string[]) => Promise<Map<string, RepoProviderView>>
@@ -22,6 +23,7 @@ export interface ProviderStore {
 
 export interface RepoProviderInput extends UserProviderInput {
   allowForkOidc?: boolean
+  configuredByUserId?: number
   enabled?: boolean
   useUserDefault?: boolean
 }
@@ -33,6 +35,7 @@ export interface RepoProviderView {
   hasApiKey: boolean
   hasProviderConfig: boolean
   model: null | string
+  models: ProviderModelEntry[]
   ownerLogin: string
   repoFullName: string
   updatedAt: string
@@ -45,6 +48,7 @@ export interface ResolvedProvider {
   enabled: boolean
   endpoint?: string
   model: string
+  models: ProviderModelEntry[]
   providerConfigToml?: string
   source: 'env' | 'none' | 'repo' | 'user'
 }
@@ -53,6 +57,7 @@ export interface UserProviderInput {
   apiKey?: null | string
   endpoint?: null | string
   model?: null | string
+  models?: null | ProviderModelEntry[]
   providerConfig?: null | string
 }
 
@@ -62,15 +67,18 @@ export interface UserProviderView {
   hasProviderConfig: boolean
   login: string
   model: null | string
+  models: ProviderModelEntry[]
   updatedAt: string
 }
 
 interface StoredRepoRecord {
   allowForkOidc: boolean
   apiKeyEncrypted: null | string
+  configuredByUserId: null | number
   enabled: boolean
   endpoint: null | string
   model: null | string
+  modelsJson: null | string
   ownerLogin: string
   providerConfigEncrypted: null | string
   repoFullName: string
@@ -84,6 +92,7 @@ interface StoredUserRecord {
   githubUserId: number
   login: string
   model: null | string
+  modelsJson: null | string
   providerConfigEncrypted: null | string
   updatedAt: Date
 }
@@ -93,6 +102,28 @@ export class MemoryProviderStore implements ProviderStore {
   private readonly users = new Map<number, StoredUserRecord>()
 
   constructor(private readonly encryptionKey: string) {}
+
+  async bindDefaultReposForUser(githubUserId: number, repos: readonly { fullName: string, ownerLogin: string }[]): Promise<void> {
+    for (const repo of repos) {
+      if (this.repos.has(repo.fullName)) {
+        continue
+      }
+      this.repos.set(repo.fullName, {
+        allowForkOidc: false,
+        apiKeyEncrypted: null,
+        configuredByUserId: githubUserId,
+        enabled: true,
+        endpoint: null,
+        model: null,
+        modelsJson: null,
+        ownerLogin: repo.ownerLogin,
+        providerConfigEncrypted: null,
+        repoFullName: repo.fullName,
+        updatedAt: new Date(),
+        useUserDefault: true,
+      })
+    }
+  }
 
   async getRepoProvider(repoFullName: string): Promise<RepoProviderView | undefined> {
     const row = this.repos.get(repoFullName)
@@ -121,7 +152,8 @@ export class MemoryProviderStore implements ProviderStore {
     repoFullName: string
   }): Promise<ResolvedProvider> {
     const repoRow = this.repos.get(options.repoFullName)
-    const userRow = [...this.users.values()].find(u => u.login.toLowerCase() === options.ownerLogin.toLowerCase())
+    const userRow = (repoRow?.configuredByUserId ? this.users.get(repoRow.configuredByUserId) : undefined)
+      ?? [...this.users.values()].find(u => u.login.toLowerCase() === options.ownerLogin.toLowerCase())
     return resolveRecords(repoRow, userRow, options.fallback, this.encryptionKey)
   }
 
@@ -145,6 +177,28 @@ export class PostgresProviderStore implements ProviderStore {
     private readonly db: Database,
     private readonly encryptionKey: string,
   ) {}
+
+  async bindDefaultReposForUser(githubUserId: number, repos: readonly { fullName: string, ownerLogin: string }[]): Promise<void> {
+    for (const repo of repos) {
+      await this.db
+        .insert(repoProviders)
+        .values({
+          allowForkOidc: false,
+          apiKeyEncrypted: null,
+          configuredByUserId: githubUserId,
+          enabled: true,
+          endpoint: null,
+          model: null,
+          modelsJson: null,
+          ownerLogin: repo.ownerLogin,
+          providerConfigEncrypted: null,
+          repoFullName: repo.fullName,
+          updatedAt: new Date(),
+          useUserDefault: true,
+        })
+        .onConflictDoNothing({ target: repoProviders.repoFullName })
+    }
+  }
 
   async getRepoProvider(repoFullName: string): Promise<RepoProviderView | undefined> {
     const rows = await this.db.select().from(repoProviders).where(eq(repoProviders.repoFullName, repoFullName)).limit(1)
@@ -181,12 +235,24 @@ export class PostgresProviderStore implements ProviderStore {
       .limit(1)
     const repoRow = repoRows[0]
 
-    const userRows = await this.db
-      .select()
-      .from(userProviders)
-      .where(eq(userProviders.login, options.ownerLogin))
-      .limit(1)
-    const userRow = userRows[0]
+    let userRow: StoredUserRecord | undefined
+    if (repoRow?.configuredByUserId) {
+      const byId = await this.db
+        .select()
+        .from(userProviders)
+        .where(eq(userProviders.githubUserId, repoRow.configuredByUserId))
+        .limit(1)
+      userRow = byId[0]
+    }
+
+    if (!userRow) {
+      const byOwner = await this.db
+        .select()
+        .from(userProviders)
+        .where(eq(userProviders.login, options.ownerLogin))
+        .limit(1)
+      userRow = byOwner[0]
+    }
 
     return resolveRecords(repoRow, userRow, options.fallback, this.encryptionKey)
   }
@@ -204,9 +270,11 @@ export class PostgresProviderStore implements ProviderStore {
         set: {
           allowForkOidc: next.allowForkOidc,
           apiKeyEncrypted: next.apiKeyEncrypted,
+          configuredByUserId: next.configuredByUserId,
           enabled: next.enabled,
           endpoint: next.endpoint,
           model: next.model,
+          modelsJson: next.modelsJson,
           ownerLogin: next.ownerLogin,
           providerConfigEncrypted: next.providerConfigEncrypted,
           updatedAt: next.updatedAt,
@@ -233,6 +301,7 @@ export class PostgresProviderStore implements ProviderStore {
           endpoint: next.endpoint,
           login: next.login,
           model: next.model,
+          modelsJson: next.modelsJson,
           providerConfigEncrypted: next.providerConfigEncrypted,
           updatedAt: next.updatedAt,
         },
@@ -241,6 +310,17 @@ export class PostgresProviderStore implements ProviderStore {
 
     return toUserView(next)
   }
+}
+
+function mergeModelsJson(previous: null | string, incoming: null | ProviderModelEntry[] | undefined): null | string {
+  if (incoming === undefined) {
+    return previous
+  }
+  if (incoming === null) {
+    return null
+  }
+  const normalized = normalizeModels(incoming)
+  return normalized.length > 0 ? JSON.stringify(normalized) : null
 }
 
 function mergeOptionalString(previous: null | string, incoming: null | string | undefined): null | string {
@@ -261,12 +341,17 @@ function mergeRepoRecord(
   input: RepoProviderInput,
   encryptionKey: string,
 ): StoredRepoRecord {
+  const modelsJson = mergeModelsJson(existing?.modelsJson ?? null, input.models)
+  const firstModel = parseModelsJson(modelsJson, null)[0]?.id ?? null
+
   return {
     allowForkOidc: input.allowForkOidc ?? existing?.allowForkOidc ?? false,
     apiKeyEncrypted: mergeSecret(existing?.apiKeyEncrypted ?? null, input.apiKey, encryptionKey),
+    configuredByUserId: input.configuredByUserId ?? existing?.configuredByUserId ?? null,
     enabled: input.enabled ?? existing?.enabled ?? true,
     endpoint: mergeOptionalString(existing?.endpoint ?? null, input.endpoint)?.replace(/\/+$/u, '') ?? null,
-    model: mergeOptionalString(existing?.model ?? null, input.model),
+    model: input.models !== undefined ? firstModel : mergeOptionalString(existing?.model ?? null, input.model),
+    modelsJson,
     ownerLogin,
     providerConfigEncrypted: mergeSecret(existing?.providerConfigEncrypted ?? null, input.providerConfig, encryptionKey),
     repoFullName,
@@ -292,15 +377,52 @@ function mergeUserRecord(
   input: UserProviderInput,
   encryptionKey: string,
 ): StoredUserRecord {
+  const modelsJson = mergeModelsJson(existing?.modelsJson ?? null, input.models)
+  const firstModel = parseModelsJson(modelsJson, null)[0]?.id ?? null
+
   return {
     apiKeyEncrypted: mergeSecret(existing?.apiKeyEncrypted ?? null, input.apiKey, encryptionKey),
     endpoint: mergeOptionalString(existing?.endpoint ?? null, input.endpoint)?.replace(/\/+$/u, '') ?? null,
     githubUserId,
     login,
-    model: mergeOptionalString(existing?.model ?? null, input.model),
+    model: input.models !== undefined ? firstModel : mergeOptionalString(existing?.model ?? null, input.model),
+    modelsJson,
     providerConfigEncrypted: mergeSecret(existing?.providerConfigEncrypted ?? null, input.providerConfig, encryptionKey),
     updatedAt: new Date(),
   }
+}
+
+function normalizeModels(models: null | readonly ProviderModelEntry[] | undefined): ProviderModelEntry[] {
+  if (!models) {
+    return []
+  }
+
+  return models
+    .map(m => ({
+      aliases: m.aliases.map(a => a.trim()).filter(Boolean),
+      capabilities: m.capabilities.map(c => c.trim()).filter(Boolean),
+      id: m.id.trim(),
+    }))
+    .filter(m => m.id.length > 0)
+}
+
+function parseModelsJson(modelsJson: null | string, fallbackModel: null | string): ProviderModelEntry[] {
+  if (modelsJson) {
+    try {
+      const parsed = JSON.parse(modelsJson) as ProviderModelEntry[]
+      const normalized = normalizeModels(parsed)
+      if (normalized.length > 0) {
+        return normalized
+      }
+    }
+    catch {}
+  }
+
+  if (fallbackModel?.trim()) {
+    return [{ aliases: ['default'], capabilities: ['tool-call'], id: fallbackModel.trim() }]
+  }
+
+  return []
 }
 
 function resolveRecords(
@@ -315,45 +437,51 @@ function resolveRecords(
   if (repoRow && !repoRow.useUserDefault) {
     const apiKey = repoRow.apiKeyEncrypted ? decryptSecret(repoRow.apiKeyEncrypted, encryptionKey) : undefined
     const providerConfig = repoRow.providerConfigEncrypted ? decryptSecret(repoRow.providerConfigEncrypted, encryptionKey) : undefined
-    const model = repoRow.model || fallback.providerModel
+    const models = parseModelsJson(repoRow.modelsJson, repoRow.model)
+    const model = models[0]?.id || repoRow.model || fallback.providerModel
     const endpoint = repoRow.endpoint || undefined
     const providerConfigToml = renderProviderConfig({
       apiKey,
+      models,
       providerConfig,
       providerEndpoint: endpoint,
       providerModel: model,
     })
 
     if (providerConfigToml) {
-      return { allowForkOidc, apiKey, enabled, endpoint, model, providerConfigToml, source: 'repo' }
+      return { allowForkOidc, apiKey, enabled, endpoint, model, models, providerConfigToml, source: 'repo' }
     }
   }
 
   if (userRow) {
     const apiKey = userRow.apiKeyEncrypted ? decryptSecret(userRow.apiKeyEncrypted, encryptionKey) : undefined
     const providerConfig = userRow.providerConfigEncrypted ? decryptSecret(userRow.providerConfigEncrypted, encryptionKey) : undefined
-    const model = userRow.model || fallback.providerModel
+    const models = parseModelsJson(userRow.modelsJson, userRow.model)
+    const model = models[0]?.id || userRow.model || fallback.providerModel
     const endpoint = userRow.endpoint || undefined
     const providerConfigToml = renderProviderConfig({
       apiKey,
+      models,
       providerConfig,
       providerEndpoint: endpoint,
       providerModel: model,
     })
 
     if (providerConfigToml) {
-      return { allowForkOidc, apiKey, enabled, endpoint, model, providerConfigToml, source: 'user' }
+      return { allowForkOidc, apiKey, enabled, endpoint, model, models, providerConfigToml, source: 'user' }
     }
   }
 
   const envToml = renderProviderConfig(fallback)
   if (envToml) {
+    const models: ProviderModelEntry[] = [{ aliases: ['default'], capabilities: ['tool-call'], id: fallback.providerModel }]
     return {
       allowForkOidc,
       apiKey: fallback.apiKey,
       enabled,
       endpoint: fallback.providerEndpoint,
       model: fallback.providerModel,
+      models,
       providerConfigToml: envToml,
       source: 'env',
     }
@@ -363,6 +491,7 @@ function resolveRecords(
     allowForkOidc,
     enabled,
     model: fallback.providerModel,
+    models: [],
     source: 'none',
   }
 }
@@ -375,6 +504,7 @@ function toRepoView(row: StoredRepoRecord): RepoProviderView {
     hasApiKey: Boolean(row.apiKeyEncrypted),
     hasProviderConfig: Boolean(row.providerConfigEncrypted),
     model: row.model,
+    models: parseModelsJson(row.modelsJson, row.model),
     ownerLogin: row.ownerLogin,
     repoFullName: row.repoFullName,
     updatedAt: row.updatedAt.toISOString(),
@@ -389,6 +519,7 @@ function toUserView(row: StoredUserRecord): UserProviderView {
     hasProviderConfig: Boolean(row.providerConfigEncrypted),
     login: row.login,
     model: row.model,
+    models: parseModelsJson(row.modelsJson, row.model),
     updatedAt: row.updatedAt.toISOString(),
   }
 }
