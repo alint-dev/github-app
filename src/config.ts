@@ -1,11 +1,13 @@
+import type { SetupConfig } from '@alint-js/config'
+
 import process from 'node:process'
 
 import { Buffer } from 'node:buffer'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 
+import { parseSetupConfigToml, stringifySetupConfigToml, writeSetupConfig } from '@alint-js/config'
 import { join, resolve } from 'pathe'
-import { stringify as stringifyToml } from 'smol-toml'
 import { object, optional, parse, pipe, string, transform } from 'valibot'
 
 export interface AppConfig {
@@ -66,6 +68,39 @@ export interface ProviderModelEntry {
   aliases: string[]
   capabilities: string[]
   id: string
+}
+
+export function buildSetupConfig(config: Pick<AppConfig, 'apiKey' | 'providerConfig' | 'providerEndpoint' | 'providerModel'> & { models?: readonly ProviderModelEntry[] }): SetupConfig | undefined {
+  if (config.providerConfig) {
+    return parseSetupConfigToml(config.providerConfig)
+  }
+
+  if (!config.providerEndpoint || !config.apiKey) {
+    return undefined
+  }
+
+  const models: readonly ProviderModelEntry[] = config.models && config.models.length > 0
+    ? config.models
+    : [{ aliases: ['default'], capabilities: ['tool-call'], id: config.providerModel }]
+
+  return {
+    providers: [
+      {
+        endpoint: config.providerEndpoint,
+        headers: {
+          Authorization: `Bearer ${config.apiKey}`,
+        },
+        id: 'ci',
+        models: models.map(model => ({
+          ...(model.aliases.length > 0 ? { aliases: model.aliases } : {}),
+          ...(model.capabilities.length > 0 ? { capabilities: model.capabilities } : {}),
+          id: model.id,
+        })),
+        type: 'openai-compatible',
+      },
+    ],
+    version: 1,
+  }
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -130,36 +165,12 @@ export function normalizePrivateKey(raw: string): string {
 }
 
 export function renderProviderConfig(config: Pick<AppConfig, 'apiKey' | 'providerConfig' | 'providerEndpoint' | 'providerModel'> & { models?: readonly ProviderModelEntry[] }): string | undefined {
-  if (config.providerConfig) {
-    return `${config.providerConfig}\n`
-  }
-
-  if (!config.providerEndpoint || !config.apiKey) {
+  const setupConfig = buildSetupConfig(config)
+  if (!setupConfig) {
     return undefined
   }
 
-  const models: readonly ProviderModelEntry[] = config.models && config.models.length > 0
-    ? config.models
-    : [{ aliases: ['default'], capabilities: ['tool-call'], id: config.providerModel }]
-
-  return `${stringifyToml({
-    providers: [
-      {
-        endpoint: config.providerEndpoint,
-        headers: {
-          Authorization: `Bearer ${config.apiKey}`,
-        },
-        id: 'ci',
-        models: models.map(model => ({
-          ...(model.aliases.length > 0 ? { aliases: model.aliases } : {}),
-          ...(model.capabilities.length > 0 ? { capabilities: model.capabilities } : {}),
-          id: model.id,
-        })),
-        type: 'openai-compatible',
-      },
-    ],
-    version: 1,
-  })}\n`
+  return stringifySetupConfigToml(setupConfig)
 }
 
 export async function writeProviderConfig(config: AppConfig, env: NodeJS.ProcessEnv = process.env): Promise<string | undefined> {
@@ -177,7 +188,7 @@ export async function writeProviderConfigFile(toml: string, xdgConfigHome: strin
   const configPath = join(configDir, 'config.toml')
 
   await mkdir(configDir, { recursive: true })
-  await writeFile(configPath, toml, { mode: 0o600 })
+  await writeSetupConfig(configPath, parseSetupConfigToml(toml))
 
   return configPath
 }
