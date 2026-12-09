@@ -11,8 +11,11 @@
     "url": "git+https://github.com/alint-dev/github-app.git"
   },
   "scripts": {
-    "build": "tsdown",
+    "build": "pnpm build:server && pnpm build:web",
+    "build:server": "tsdown",
+    "build:web": "vite build",
     "dev": "tsx watch src/index.ts",
+    "dev:web": "vite",
     "lint": "eslint --cache .",
     "lint:fix": "eslint --cache . --fix",
     "start": "node dist/index.mjs",
@@ -32,11 +35,23 @@
   },
   "devDependencies": {
     "@moeru/eslint-config": "^0.1.0-beta.20",
+    "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^26.6.6",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "clsx": "^2.1.1",
     "eslint": "^10.15.0",
+    "lucide-react": "^1.89.0",
+    "motion": "^15.0.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwind-merge": "^3.7.3",
+    "tailwindcss": "^4.3.5",
     "tsdown": "^0.22.14",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
+    "vite": "^8.4.2",
     "vitest": "^4.1.12"
   }
 }

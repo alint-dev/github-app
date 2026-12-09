@@ -12,8 +12,9 @@ FROM base AS build
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml* ./
 RUN pnpm install --frozen-lockfile || pnpm install
 
-COPY tsconfig.json tsdown.config.ts ./
+COPY tsconfig.json tsdown.config.ts vite.config.ts ./
 COPY src ./src
+COPY web ./web
 RUN pnpm build
 
 FROM base AS runtime

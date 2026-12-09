@@ -53,9 +53,11 @@ describe('createApp', () => {
     expect(health.status).toBe(200)
     expect(await health.json()).toEqual({ configured: false, oauthEnabled: false, ok: true })
 
-    const setup = await app.request('/setup')
-    expect(setup.status).toBe(200)
-    expect(await setup.text()).toContain('https://github.com/settings/apps/new')
+    const manifest = await app.request('/api/manifest')
+    expect(manifest.status).toBe(200)
+    expect(await manifest.json()).toMatchObject({
+      actionUrl: 'https://github.com/settings/apps/new',
+    })
   })
 
   it('starts the OAuth login redirect with a state cookie', async () => {

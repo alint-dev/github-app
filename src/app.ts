@@ -1,16 +1,21 @@
 import type { App } from 'octokit'
 
 import type { AppConfig } from './config'
-import type { InstallationSummary } from './pages'
 import type { PullRequestJob, RunRecord } from './runner'
 
-import { Buffer } from 'node:buffer'
+import process from 'node:process'
 
+import { Buffer } from 'node:buffer'
+import { randomBytes } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+
+import { serveStatic } from '@hono/node-server/serve-static'
 import { Hono } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
+import { join, relative, resolve } from 'pathe'
 import { number, object, optional, parse, string } from 'valibot'
 
-import { renderDashboardPage, renderHomePage, renderRunDetailPage, renderSetupPage, renderSetupResultPage } from './pages'
 import { createOAuthState, sealSession, unsealSession, verifyOAuthState } from './session'
 
 export interface EnqueueRunner {
@@ -19,8 +24,23 @@ export interface EnqueueRunner {
   listRuns: (repositories?: ReadonlySet<string>) => RunRecord[]
 }
 
+export interface InstallationSummary {
+  accountLogin: string
+  htmlUrl: string
+  id: number
+  repositories: string[]
+}
+
+interface SetupResultEntry {
+  appUrl: string
+  envSnippet: string
+  expiresAt: number
+  slug: string
+}
+
 const sessionCookieName = 'alint_session'
 const stateCookieName = 'alint_oauth_state'
+const setupResultTtlMs = 5 * 60 * 1000
 
 const manifestConversionSchema = object({
   client_id: string(),
@@ -34,10 +54,13 @@ const manifestConversionSchema = object({
 
 export function createApp(
   config: AppConfig,
-  deps: { githubApp?: App, runner?: EnqueueRunner } = {},
+  deps: { githubApp?: App, runner?: EnqueueRunner, webDistDir?: string } = {},
 ): Hono {
   const app = new Hono()
   const { githubApp, runner } = deps
+  const webDistDir = deps.webDistDir ?? resolve(process.cwd(), 'dist/web')
+  const setupResults = new Map<string, SetupResultEntry>()
+
   const oauthEnabled = Boolean(githubApp && config.github?.clientId && config.github?.clientSecret && config.sessionSecret)
   const installUrl = config.github?.appSlug
     ? `${config.githubServerUrl}/apps/${config.github.appSlug}/installations/new`
@@ -49,20 +72,24 @@ export function createApp(
     ok: true,
   }))
 
-  app.get('/', (c) => {
+  app.get('/api/status', (c) => {
     const session = config.sessionSecret
       ? unsealSession(getCookie(c, sessionCookieName), config.sessionSecret)
       : undefined
+    const baseUrl = config.appBaseUrl ?? new URL(c.req.url).origin
 
-    return c.html(renderHomePage({
+    return c.json({
+      appSlug: config.github?.appSlug ?? null,
+      baseUrl,
       configured: Boolean(githubApp),
-      installUrl,
-      loggedInUser: session?.login,
+      githubServerUrl: config.githubServerUrl,
+      installUrl: installUrl ?? null,
       oauthEnabled,
-    }))
+      user: session ? { login: session.login } : null,
+    })
   })
 
-  app.get('/setup', (c) => {
+  app.get('/api/manifest', (c) => {
     const baseUrl = config.appBaseUrl ?? new URL(c.req.url).origin
     const manifest = {
       callback_url: `${baseUrl}/auth/callback`,
@@ -84,11 +111,12 @@ export function createApp(
       url: baseUrl,
     }
 
-    return c.html(renderSetupPage({
+    return c.json({
+      actionUrl: `${config.githubServerUrl}/settings/apps/new`,
       baseUrl,
       githubServerUrl: config.githubServerUrl,
-      manifestJson: JSON.stringify(manifest),
-    }))
+      manifest,
+    })
   })
 
   app.get('/setup/callback', async (c) => {
@@ -122,11 +150,30 @@ export function createApp(
       `GITHUB_PRIVATE_KEY=${pemBase64}`,
     ].join('\n')
 
-    return c.html(renderSetupResultPage({
+    const token = randomBytes(18).toString('base64url')
+    setupResults.set(token, {
       appUrl: converted.html_url,
       envSnippet,
+      expiresAt: Date.now() + setupResultTtlMs,
       slug: converted.slug,
-    }))
+    })
+
+    return c.redirect(`/setup/done?token=${encodeURIComponent(token)}`)
+  })
+
+  app.get('/api/setup-result/:token', (c) => {
+    const token = c.req.param('token')
+    const entry = setupResults.get(token)
+    if (!entry || entry.expiresAt < Date.now()) {
+      setupResults.delete(token)
+      return c.json({ error: 'Setup result not found or expired.' }, 404)
+    }
+
+    return c.json({
+      appUrl: entry.appUrl,
+      envSnippet: entry.envSnippet,
+      slug: entry.slug,
+    })
   })
 
   app.get('/auth/login', (c) => {
@@ -189,14 +236,14 @@ export function createApp(
     return c.redirect('/')
   })
 
-  app.get('/dashboard', async (c) => {
+  app.get('/api/dashboard', async (c) => {
     if (!oauthEnabled || !githubApp || !config.sessionSecret) {
-      return c.redirect('/')
+      return c.json({ error: 'GitHub OAuth is not configured.' }, 503)
     }
 
     const session = unsealSession(getCookie(c, sessionCookieName), config.sessionSecret)
     if (!session) {
-      return c.redirect('/auth/login')
+      return c.json({ error: 'Unauthorized' }, 401)
     }
 
     try {
@@ -228,27 +275,30 @@ export function createApp(
         })
       }
 
-      return c.html(renderDashboardPage({
+      return c.json({
         installations,
-        installUrl,
+        installUrl: installUrl ?? null,
         login: session.login,
         runs: runner ? runner.listRuns(allowedRepos) : [],
         serverUrl: config.githubServerUrl,
-      }))
+      })
     }
     catch {
       deleteCookie(c, sessionCookieName, { path: '/' })
-      return c.redirect('/auth/login')
+      return c.json({ error: 'Session expired' }, 401)
     }
   })
 
-  app.get('/runs/:id', (c) => {
+  app.get('/api/runs/:id', (c) => {
     const run = runner?.getRun(c.req.param('id'))
     if (!run) {
-      return c.text('Run not found.', 404)
+      return c.json({ error: 'Run not found.' }, 404)
     }
 
-    return c.html(renderRunDetailPage(run, config.githubServerUrl))
+    return c.json({
+      run,
+      serverUrl: config.githubServerUrl,
+    })
   })
 
   app.post('/webhooks/github', async (c) => {
@@ -280,6 +330,18 @@ export function createApp(
       const status = message.toLowerCase().includes('signature') ? 401 : 500
       return c.json({ error: message }, status)
     }
+  })
+
+  const relativeWebRoot = relative(process.cwd(), webDistDir)
+  app.use('/assets/*', serveStatic({ root: relativeWebRoot }))
+
+  app.get('*', async (c) => {
+    const indexPath = join(webDistDir, 'index.html')
+    if (!existsSync(indexPath)) {
+      return c.text('Web UI not built. Run `pnpm build:web` first.', 503)
+    }
+    const html = await readFile(indexPath, 'utf8')
+    return c.html(html)
   })
 
   return app
