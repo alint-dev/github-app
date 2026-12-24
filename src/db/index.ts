@@ -1,8 +1,11 @@
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
+import type { Sql } from 'postgres'
 
 import postgres from 'postgres'
 
 import { drizzle } from 'drizzle-orm/postgres-js'
+
+import { ensureRunSchema } from '../run-store'
 
 import * as schema from './schema'
 
@@ -12,6 +15,7 @@ export interface DatabaseHandle {
   close: () => Promise<void>
   db: Database
   ensureSchema: () => Promise<void>
+  sql: Sql
 }
 
 export function createDatabase(databaseUrl: string): DatabaseHandle {
@@ -57,6 +61,24 @@ export function createDatabase(databaseUrl: string): DatabaseHandle {
       await sql`ALTER TABLE user_providers ADD COLUMN IF NOT EXISTS models_json TEXT`
       await sql`ALTER TABLE repo_providers ADD COLUMN IF NOT EXISTS models_json TEXT`
       await sql`ALTER TABLE repo_providers ADD COLUMN IF NOT EXISTS configured_by_user_id BIGINT`
+
+      await sql`
+        CREATE TABLE IF NOT EXISTS owner_providers (
+          host TEXT NOT NULL,
+          owner_login TEXT NOT NULL,
+          configured_by_user_id BIGINT,
+          endpoint TEXT,
+          api_key_encrypted TEXT,
+          model TEXT,
+          models_json TEXT,
+          provider_config_encrypted TEXT,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (host, owner_login)
+        )
+      `
+
+      await ensureRunSchema(sql)
     },
+    sql,
   }
 }

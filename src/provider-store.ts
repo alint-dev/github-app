@@ -1,22 +1,41 @@
 import type { AppConfig, ProviderModelEntry } from './config'
 import type { Database } from './db'
 
-import { eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 
 import { renderProviderConfig } from './config'
 import { decryptSecret, encryptSecret } from './crypto'
-import { repoProviders, userProviders } from './db/schema'
+import { ownerProviders, repoProviders, userProviders } from './db/schema'
+
+export interface OwnerProviderInput extends UserProviderInput {
+  configuredByUserId?: number
+}
+
+/** Default provider for every repository of an owner (organization or user account). */
+export interface OwnerProviderView {
+  endpoint: null | string
+  hasApiKey: boolean
+  hasProviderConfig: boolean
+  host: string
+  model: null | string
+  models: ProviderModelEntry[]
+  ownerLogin: string
+  updatedAt: string
+}
 
 export interface ProviderStore {
   bindDefaultReposForUser: (githubUserId: number, repos: readonly { fullName: string, ownerLogin: string }[]) => Promise<void>
+  getOwnerProvider: (host: string, ownerLogin: string) => Promise<OwnerProviderView | undefined>
   getRepoProvider: (repoFullName: string) => Promise<RepoProviderView | undefined>
   getUserProvider: (githubUserId: number) => Promise<undefined | UserProviderView>
   listRepoProviders: (repoFullNames: readonly string[]) => Promise<Map<string, RepoProviderView>>
   resolveEffectiveProvider: (options: {
     fallback: Pick<AppConfig, 'apiKey' | 'providerConfig' | 'providerEndpoint' | 'providerModel'>
+    host?: string
     ownerLogin: string
     repoFullName: string
   }) => Promise<ResolvedProvider>
+  upsertOwnerProvider: (host: string, ownerLogin: string, input: OwnerProviderInput) => Promise<OwnerProviderView>
   upsertRepoProvider: (repoFullName: string, ownerLogin: string, input: RepoProviderInput) => Promise<RepoProviderView>
   upsertUserProvider: (githubUserId: number, login: string, input: UserProviderInput) => Promise<UserProviderView>
 }
@@ -50,7 +69,7 @@ export interface ResolvedProvider {
   model: string
   models: ProviderModelEntry[]
   providerConfigToml?: string
-  source: 'env' | 'none' | 'repo' | 'user'
+  source: 'env' | 'none' | 'owner' | 'repo' | 'user'
 }
 
 export interface UserProviderInput {
@@ -69,6 +88,18 @@ export interface UserProviderView {
   model: null | string
   models: ProviderModelEntry[]
   updatedAt: string
+}
+
+interface StoredOwnerRecord {
+  apiKeyEncrypted: null | string
+  configuredByUserId: null | number
+  endpoint: null | string
+  host: string
+  model: null | string
+  modelsJson: null | string
+  ownerLogin: string
+  providerConfigEncrypted: null | string
+  updatedAt: Date
 }
 
 interface StoredRepoRecord {
@@ -98,6 +129,7 @@ interface StoredUserRecord {
 }
 
 export class MemoryProviderStore implements ProviderStore {
+  private readonly owners = new Map<string, StoredOwnerRecord>()
   private readonly repos = new Map<string, StoredRepoRecord>()
   private readonly users = new Map<number, StoredUserRecord>()
 
@@ -125,6 +157,11 @@ export class MemoryProviderStore implements ProviderStore {
     }
   }
 
+  async getOwnerProvider(host: string, ownerLogin: string): Promise<OwnerProviderView | undefined> {
+    const row = this.owners.get(ownerKey(host, ownerLogin))
+    return row ? toOwnerView(row) : undefined
+  }
+
   async getRepoProvider(repoFullName: string): Promise<RepoProviderView | undefined> {
     const row = this.repos.get(repoFullName)
     return row ? toRepoView(row) : undefined
@@ -148,13 +185,22 @@ export class MemoryProviderStore implements ProviderStore {
 
   async resolveEffectiveProvider(options: {
     fallback: Pick<AppConfig, 'apiKey' | 'providerConfig' | 'providerEndpoint' | 'providerModel'>
+    host?: string
     ownerLogin: string
     repoFullName: string
   }): Promise<ResolvedProvider> {
     const repoRow = this.repos.get(options.repoFullName)
+    const ownerRow = this.owners.get(ownerKey(options.host ?? 'github', options.ownerLogin))
     const userRow = (repoRow?.configuredByUserId ? this.users.get(repoRow.configuredByUserId) : undefined)
       ?? [...this.users.values()].find(u => u.login.toLowerCase() === options.ownerLogin.toLowerCase())
-    return resolveRecords(repoRow, userRow, options.fallback, this.encryptionKey)
+    return resolveRecords(repoRow, ownerRow, userRow, options.fallback, this.encryptionKey)
+  }
+
+  async upsertOwnerProvider(host: string, ownerLogin: string, input: OwnerProviderInput): Promise<OwnerProviderView> {
+    const key = ownerKey(host, ownerLogin)
+    const next = mergeOwnerRecord(host, ownerLogin, this.owners.get(key), input, this.encryptionKey)
+    this.owners.set(key, next)
+    return toOwnerView(next)
   }
 
   async upsertRepoProvider(repoFullName: string, ownerLogin: string, input: RepoProviderInput): Promise<RepoProviderView> {
@@ -200,6 +246,11 @@ export class PostgresProviderStore implements ProviderStore {
     }
   }
 
+  async getOwnerProvider(host: string, ownerLogin: string): Promise<OwnerProviderView | undefined> {
+    const row = await this.findOwnerRow(host, ownerLogin)
+    return row ? toOwnerView(row) : undefined
+  }
+
   async getRepoProvider(repoFullName: string): Promise<RepoProviderView | undefined> {
     const rows = await this.db.select().from(repoProviders).where(eq(repoProviders.repoFullName, repoFullName)).limit(1)
     return rows[0] ? toRepoView(rows[0]) : undefined
@@ -225,6 +276,7 @@ export class PostgresProviderStore implements ProviderStore {
 
   async resolveEffectiveProvider(options: {
     fallback: Pick<AppConfig, 'apiKey' | 'providerConfig' | 'providerEndpoint' | 'providerModel'>
+    host?: string
     ownerLogin: string
     repoFullName: string
   }): Promise<ResolvedProvider> {
@@ -254,7 +306,28 @@ export class PostgresProviderStore implements ProviderStore {
       userRow = byOwner[0]
     }
 
-    return resolveRecords(repoRow, userRow, options.fallback, this.encryptionKey)
+    const ownerRow = await this.findOwnerRow(options.host ?? 'github', options.ownerLogin)
+    return resolveRecords(repoRow, ownerRow, userRow, options.fallback, this.encryptionKey)
+  }
+
+  async upsertOwnerProvider(host: string, ownerLogin: string, input: OwnerProviderInput): Promise<OwnerProviderView> {
+    const next = mergeOwnerRecord(host, ownerLogin, await this.findOwnerRow(host, ownerLogin), input, this.encryptionKey)
+    await this.db
+      .insert(ownerProviders)
+      .values(next)
+      .onConflictDoUpdate({
+        set: {
+          apiKeyEncrypted: next.apiKeyEncrypted,
+          configuredByUserId: next.configuredByUserId,
+          endpoint: next.endpoint,
+          model: next.model,
+          modelsJson: next.modelsJson,
+          providerConfigEncrypted: next.providerConfigEncrypted,
+          updatedAt: next.updatedAt,
+        },
+        target: [ownerProviders.host, ownerProviders.ownerLogin],
+      })
+    return toOwnerView(next)
   }
 
   async upsertRepoProvider(repoFullName: string, ownerLogin: string, input: RepoProviderInput): Promise<RepoProviderView> {
@@ -310,6 +383,15 @@ export class PostgresProviderStore implements ProviderStore {
 
     return toUserView(next)
   }
+
+  private async findOwnerRow(host: string, ownerLogin: string): Promise<StoredOwnerRecord | undefined> {
+    const rows = await this.db
+      .select()
+      .from(ownerProviders)
+      .where(and(eq(ownerProviders.host, host), eq(ownerProviders.ownerLogin, ownerLogin.toLowerCase())))
+      .limit(1)
+    return rows[0]
+  }
 }
 
 function mergeModelsJson(previous: null | string, incoming: null | ProviderModelEntry[] | undefined): null | string {
@@ -332,6 +414,29 @@ function mergeOptionalString(previous: null | string, incoming: null | string | 
   }
   const trimmed = incoming.trim()
   return trimmed || null
+}
+
+function mergeOwnerRecord(
+  host: string,
+  ownerLogin: string,
+  existing: StoredOwnerRecord | undefined,
+  input: OwnerProviderInput,
+  encryptionKey: string,
+): StoredOwnerRecord {
+  const modelsJson = mergeModelsJson(existing?.modelsJson ?? null, input.models)
+  const firstModel = parseModelsJson(modelsJson, null)[0]?.id ?? null
+
+  return {
+    apiKeyEncrypted: mergeSecret(existing?.apiKeyEncrypted ?? null, input.apiKey, encryptionKey),
+    configuredByUserId: input.configuredByUserId ?? existing?.configuredByUserId ?? null,
+    endpoint: mergeOptionalString(existing?.endpoint ?? null, input.endpoint)?.replace(/\/+$/u, '') ?? null,
+    host,
+    model: input.models !== undefined ? firstModel : mergeOptionalString(existing?.model ?? null, input.model),
+    modelsJson,
+    ownerLogin: ownerLogin.toLowerCase(),
+    providerConfigEncrypted: mergeSecret(existing?.providerConfigEncrypted ?? null, input.providerConfig, encryptionKey),
+    updatedAt: new Date(),
+  }
 }
 
 function mergeRepoRecord(
@@ -406,6 +511,11 @@ function normalizeModels(models: null | readonly ProviderModelEntry[] | undefine
     .filter(m => m.id.length > 0)
 }
 
+/** Owner logins are case-insensitive on GitHub, so they are stored lowercased. */
+function ownerKey(host: string, ownerLogin: string): string {
+  return `${host}:${ownerLogin.toLowerCase()}`
+}
+
 function parseModelsJson(modelsJson: null | string, fallbackModel: null | string): ProviderModelEntry[] {
   if (modelsJson) {
     try {
@@ -425,8 +535,31 @@ function parseModelsJson(modelsJson: null | string, fallbackModel: null | string
   return []
 }
 
+/** Renders one stored provider layer, or nothing when it has no usable config. */
+function resolveLayer(
+  row: Pick<StoredUserRecord, 'apiKeyEncrypted' | 'endpoint' | 'model' | 'modelsJson' | 'providerConfigEncrypted'>,
+  source: 'owner' | 'user',
+  fallback: Pick<AppConfig, 'providerModel'>,
+  encryptionKey: string,
+): Omit<ResolvedProvider, 'allowForkOidc' | 'enabled'> | undefined {
+  const apiKey = row.apiKeyEncrypted ? decryptSecret(row.apiKeyEncrypted, encryptionKey) : undefined
+  const providerConfig = row.providerConfigEncrypted ? decryptSecret(row.providerConfigEncrypted, encryptionKey) : undefined
+  const models = parseModelsJson(row.modelsJson, row.model)
+  const model = models[0]?.id || row.model || fallback.providerModel
+  const endpoint = row.endpoint || undefined
+  const providerConfigToml = renderProviderConfig({
+    apiKey,
+    models,
+    providerConfig,
+    providerEndpoint: endpoint,
+    providerModel: model,
+  })
+  return providerConfigToml ? { apiKey, endpoint, model, models, providerConfigToml, source } : undefined
+}
+
 function resolveRecords(
   repoRow: StoredRepoRecord | undefined,
+  ownerRow: StoredOwnerRecord | undefined,
   userRow: StoredUserRecord | undefined,
   fallback: Pick<AppConfig, 'apiKey' | 'providerConfig' | 'providerEndpoint' | 'providerModel'>,
   encryptionKey: string,
@@ -453,23 +586,11 @@ function resolveRecords(
     }
   }
 
-  if (userRow) {
-    const apiKey = userRow.apiKeyEncrypted ? decryptSecret(userRow.apiKeyEncrypted, encryptionKey) : undefined
-    const providerConfig = userRow.providerConfigEncrypted ? decryptSecret(userRow.providerConfigEncrypted, encryptionKey) : undefined
-    const models = parseModelsJson(userRow.modelsJson, userRow.model)
-    const model = models[0]?.id || userRow.model || fallback.providerModel
-    const endpoint = userRow.endpoint || undefined
-    const providerConfigToml = renderProviderConfig({
-      apiKey,
-      models,
-      providerConfig,
-      providerEndpoint: endpoint,
-      providerModel: model,
-    })
-
-    if (providerConfigToml) {
-      return { allowForkOidc, apiKey, enabled, endpoint, model, models, providerConfigToml, source: 'user' }
-    }
+  // Owner default first, then the legacy per-user default of whoever configured the repo.
+  for (const [row, source] of [[ownerRow, 'owner'], [userRow, 'user']] as const) {
+    const resolved = row && resolveLayer(row, source, fallback, encryptionKey)
+    if (resolved)
+      return { allowForkOidc, enabled, ...resolved }
   }
 
   const envToml = renderProviderConfig(fallback)
@@ -493,6 +614,19 @@ function resolveRecords(
     model: fallback.providerModel,
     models: [],
     source: 'none',
+  }
+}
+
+function toOwnerView(row: StoredOwnerRecord): OwnerProviderView {
+  return {
+    endpoint: row.endpoint,
+    hasApiKey: Boolean(row.apiKeyEncrypted),
+    hasProviderConfig: Boolean(row.providerConfigEncrypted),
+    host: row.host,
+    model: row.model,
+    models: parseModelsJson(row.modelsJson, row.model),
+    ownerLogin: row.ownerLogin,
+    updatedAt: row.updatedAt.toISOString(),
   }
 }
 

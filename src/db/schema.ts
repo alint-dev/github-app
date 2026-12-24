@@ -1,4 +1,4 @@
-import { bigint, boolean, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
+import { bigint, boolean, pgTable, primaryKey, text, timestamp } from 'drizzle-orm/pg-core'
 
 export const userProviders = pgTable('user_providers', {
   apiKeyEncrypted: text('api_key_encrypted'),
@@ -25,3 +25,15 @@ export const repoProviders = pgTable('repo_providers', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   useUserDefault: boolean('use_user_default').default(true).notNull(),
 })
+
+export const ownerProviders = pgTable('owner_providers', {
+  apiKeyEncrypted: text('api_key_encrypted'),
+  configuredByUserId: bigint('configured_by_user_id', { mode: 'number' }),
+  endpoint: text('endpoint'),
+  host: text('host').notNull(),
+  model: text('model'),
+  modelsJson: text('models_json'),
+  ownerLogin: text('owner_login').notNull(),
+  providerConfigEncrypted: text('provider_config_encrypted'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+}, table => [primaryKey({ columns: [table.host, table.ownerLogin] })])

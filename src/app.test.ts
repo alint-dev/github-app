@@ -100,11 +100,9 @@ describe('createApp', () => {
         jobs.push(job)
         return 'run-1'
       },
-      getRun: () => undefined,
-      listRuns: () => [],
     }
     registerWebhookHandlers(githubApp, runner)
-    const app = createApp(config, { githubApp, runner })
+    const app = createApp(config, { githubApp })
 
     const body = JSON.stringify({
       action: 'opened',

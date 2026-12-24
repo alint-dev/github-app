@@ -1,9 +1,9 @@
 import type { App } from 'octokit'
 
 import type { AppConfig } from './config'
-import type { Conclusion, Finding } from './findings'
 import type { RunResult } from './output'
 import type { ProviderStore } from './provider-store'
+import type { RunRecord, RunStore } from './run-store'
 
 import { randomUUID } from 'node:crypto'
 
@@ -14,41 +14,30 @@ import { writeProviderConfigFile } from './config'
 import { formatSummary, formatTitle, formatUsage, toAnnotations, toConclusion, toFindings } from './findings'
 import { completeCheckRun, createInProgressCheckRun, getInstallationToken, listPullRequestFiles, publishSummaryComment, splitRepository } from './github'
 import { runAlint, warmupModelEndpoint } from './lint'
+import { countSeverities } from './run-store'
 import { hasAlintConfig, preparePullRequestWorkspace } from './workspace'
+
+export type { RunRecord } from './run-store'
 
 export interface PullRequestJob {
   baseRef: string
+  headRef?: string
   headSha: string
   installationId: number
+  pullAuthor?: string
   pullNumber: number
+  pullTitle?: string
   repository: string
 }
-
-export interface RunRecord {
-  conclusion?: Conclusion
-  error?: string
-  findings: Finding[]
-  finishedAt?: string
-  headSha: string
-  id: string
-  pullNumber: number
-  repository: string
-  startedAt: string
-  status: 'completed' | 'failed' | 'in_progress' | 'superseded'
-  title: string
-  usage?: string
-}
-
-const maxHistoryEntries = 100
 
 export class PullRequestRunner {
   private readonly activeRuns = new Map<string, AbortController>()
-  private readonly history: RunRecord[] = []
 
   constructor(
     private readonly config: AppConfig,
     private readonly githubApp: App,
     private readonly providerStore: ProviderStore,
+    private readonly runStore: RunStore,
   ) {}
 
   enqueue(job: PullRequestJob): string {
@@ -62,26 +51,36 @@ export class PullRequestRunner {
     this.activeRuns.set(key, controller)
 
     const record: RunRecord = {
+      errorCount: 0,
       findings: [],
       headSha: job.headSha,
+      host: 'github',
       id: randomUUID(),
-      pullNumber: job.pullNumber,
+      ownerLogin: splitRepository(job.repository).owner,
+      pull: {
+        author: job.pullAuthor,
+        baseRef: job.baseRef,
+        headRef: job.headRef,
+        number: job.pullNumber,
+        title: job.pullTitle,
+      },
       repository: job.repository,
       startedAt: new Date().toISOString(),
       status: 'in_progress',
       title: 'Running',
+      warningCount: 0,
     }
 
-    this.recordRun(record)
-
-    void this.execute(job, record, controller.signal)
+    void this.save(record)
+      .then(() => this.execute(job, record, controller.signal))
       .catch((error) => {
         if (controller.signal.aborted) {
           return
         }
         console.error(`[alint-github-app] Run failed for ${key}@${job.headSha.slice(0, 7)}:`, error)
       })
-      .finally(() => {
+      .finally(async () => {
+        await this.save(record)
         if (this.activeRuns.get(key) === controller) {
           this.activeRuns.delete(key)
         }
@@ -90,21 +89,11 @@ export class PullRequestRunner {
     return record.id
   }
 
-  getRun(id: string): RunRecord | undefined {
-    return this.history.find(entry => entry.id === id)
-  }
-
-  listRuns(repositories?: ReadonlySet<string>): RunRecord[] {
-    if (!repositories) {
-      return [...this.history]
-    }
-    return this.history.filter(entry => repositories.has(entry.repository))
-  }
-
   private async execute(job: PullRequestJob, record: RunRecord, signal: AbortSignal): Promise<void> {
     const target = splitRepository(job.repository)
     const provider = await this.providerStore.resolveEffectiveProvider({
       fallback: this.config,
+      host: record.host,
       ownerLogin: target.owner,
       repoFullName: job.repository,
     })
@@ -114,11 +103,12 @@ export class PullRequestRunner {
       record.finishedAt = new Date().toISOString()
       record.status = 'completed'
       record.title = 'Disabled for repository'
+      record.skipReason = 'disabled'
       return
     }
 
     const octokit = await this.githubApp.getInstallationOctokit(job.installationId)
-    const detailsUrl = this.config.appBaseUrl ? `${this.config.appBaseUrl}/runs/${record.id}` : undefined
+    const detailsUrl = this.config.appBaseUrl ? `${this.config.appBaseUrl}${runPath(record)}` : undefined
 
     const checkRunId = await createInProgressCheckRun(octokit, target, {
       detailsUrl,
@@ -134,6 +124,7 @@ export class PullRequestRunner {
         record.finishedAt = new Date().toISOString()
         record.status = 'completed'
         record.title = 'Skipped (no provider configured)'
+        record.skipReason = 'no-provider'
 
         await completeCheckRun(octokit, target, checkRunId, {
           annotations: [],
@@ -169,6 +160,7 @@ export class PullRequestRunner {
         record.finishedAt = new Date().toISOString()
         record.status = 'completed'
         record.title = 'Skipped (no alint config)'
+        record.skipReason = 'no-config'
 
         await completeCheckRun(octokit, target, checkRunId, {
           annotations: [],
@@ -217,10 +209,17 @@ export class PullRequestRunner {
 
       record.conclusion = conclusion
       record.findings = findings
+      Object.assign(record, countSeverities(findings))
       record.finishedAt = new Date().toISOString()
       record.status = 'completed'
       record.title = title
-      record.usage = usage
+      record.usage = {
+        cachedRules: result.execution?.cached,
+        inputTokens: result.usage.inputTokens,
+        outputTokens: result.usage.outputTokens,
+        ruleRuns: result.execution?.completed,
+      }
+      await this.save(record)
 
       await completeCheckRun(octokit, target, checkRunId, {
         annotations: toAnnotations(findings),
@@ -273,10 +272,17 @@ export class PullRequestRunner {
     }
   }
 
-  private recordRun(record: RunRecord): void {
-    this.history.unshift(record)
-    if (this.history.length > maxHistoryEntries) {
-      this.history.length = maxHistoryEntries
+  private async save(record: RunRecord): Promise<void> {
+    try {
+      await this.runStore.save(record)
+    }
+    catch (error) {
+      console.error(`[alint-github-app] Failed to persist run ${record.id}:`, error)
     }
   }
+}
+
+/** Canonical web path of a run; also the Check Run `details_url`. */
+export function runPath(run: Pick<RunRecord, 'host' | 'id' | 'repository'>): string {
+  return `/${run.host}/${run.repository}/-/runs/${run.id}`
 }
