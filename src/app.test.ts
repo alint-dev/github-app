@@ -137,4 +137,90 @@ describe('createApp', () => {
       },
     ])
   })
+
+  describe('re-run requests', () => {
+    const pull = (number: number, sha: string, state = 'open') => ({
+      base: { ref: 'main' },
+      head: { ref: `feat/${number}`, sha },
+      number,
+      state,
+      title: `PR ${number}`,
+      user: { login: 'neko' },
+    })
+    const pulls = { 7: pull(7, 'sha-current'), 8: pull(8, 'sha-newer'), 9: pull(9, 'sha-fork') }
+
+    function setup() {
+      const config = makeTestConfig()
+      const githubApp = createGitHubApp(config.github!, config)
+      githubApp.getInstallationOctokit = (async () => ({
+        paginate: async () => Object.values(pulls),
+        rest: { pulls: { get: async ({ pull_number }: { pull_number: 7 | 8 | 9 }) => ({ data: pulls[pull_number] }), list: () => {} } },
+      })) as unknown as typeof githubApp.getInstallationOctokit
+      const jobs: PullRequestJob[] = []
+      registerWebhookHandlers(githubApp, { enqueue: (job) => {
+        jobs.push(job)
+        return 'run'
+      } })
+      const app = createApp(config, { githubApp })
+      const deliver = (event: string, payload: unknown) => {
+        const body = JSON.stringify(payload)
+        return app.request('/webhooks/github', {
+          body,
+          headers: {
+            'content-type': 'application/json',
+            'x-github-delivery': `delivery-${event}`,
+            'x-github-event': event,
+            'x-hub-signature-256': sign(body, config.github!.webhookSecret),
+          },
+          method: 'POST',
+        })
+      }
+      return { deliver, jobs }
+    }
+
+    const repository = { full_name: 'moeru-ai/airi', name: 'airi', owner: { login: 'moeru-ai' } }
+
+    it('re-runs the pull request behind a re-requested check run', async () => {
+      const { deliver, jobs } = setup()
+      const res = await deliver('check_run', {
+        action: 'rerequested',
+        check_run: { head_sha: 'sha-current', pull_requests: [{ number: 7 }] },
+        installation: { id: 99 },
+        repository,
+      })
+      expect(res.status).toBe(202)
+      expect(jobs).toEqual([{
+        baseRef: 'main',
+        headRef: 'feat/7',
+        headSha: 'sha-current',
+        installationId: 99,
+        pullAuthor: 'neko',
+        pullNumber: 7,
+        pullTitle: 'PR 7',
+        repository: 'moeru-ai/airi',
+      }])
+    })
+
+    it('ignores a re-run of a commit the pull request has moved past', async () => {
+      const { deliver, jobs } = setup()
+      await deliver('check_run', {
+        action: 'rerequested',
+        check_run: { head_sha: 'sha-old', pull_requests: [{ number: 8 }] },
+        installation: { id: 99 },
+        repository,
+      })
+      expect(jobs).toEqual([])
+    })
+
+    it('finds fork pull requests by head SHA when the suite lists none', async () => {
+      const { deliver, jobs } = setup()
+      await deliver('check_suite', {
+        action: 'rerequested',
+        check_suite: { head_sha: 'sha-fork', pull_requests: [] },
+        installation: { id: 99 },
+        repository,
+      })
+      expect(jobs.map(job => job.pullNumber)).toEqual([9])
+    })
+  })
 })

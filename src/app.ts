@@ -108,7 +108,7 @@ export function createApp(
       : `${config.githubServerUrl}/settings/apps/new`
     const manifest = {
       callback_url: `${baseUrl}/auth/callback`,
-      default_events: ['pull_request'],
+      default_events: ['check_run', 'check_suite', 'pull_request'],
       default_permissions: {
         checks: 'write',
         contents: 'read',
@@ -383,4 +383,61 @@ export function registerWebhookHandlers(githubApp: App, runner: EnqueueRunner): 
       })
     },
   )
+
+  // "Re-run" on our Check Run, and "Re-run all checks" on its suite. Apps with
+  // write access to Checks are subscribed to both events automatically.
+  githubApp.webhooks.on('check_run.rerequested', async ({ payload }) => {
+    if (!payload.installation?.id)
+      return
+    await rerunCommit(githubApp, runner, {
+      headSha: payload.check_run.head_sha,
+      installationId: payload.installation.id,
+      pullNumbers: payload.check_run.pull_requests.map(pull => pull.number),
+      repository: payload.repository,
+    })
+  })
+
+  githubApp.webhooks.on('check_suite.rerequested', async ({ payload }) => {
+    if (!payload.installation?.id)
+      return
+    await rerunCommit(githubApp, runner, {
+      headSha: payload.check_suite.head_sha,
+      installationId: payload.installation.id,
+      pullNumbers: payload.check_suite.pull_requests.map(pull => pull.number),
+      repository: payload.repository,
+    })
+  })
+}
+
+/**
+ * Enqueues a run for every open pull request whose head is `headSha`. Check
+ * payloads leave `pull_requests` empty for pull requests from forks, so the
+ * open pull requests are searched by head SHA in that case. A stale commit
+ * (the pull request has moved on) is ignored: its newer head has its own run.
+ */
+async function rerunCommit(
+  githubApp: App,
+  runner: EnqueueRunner,
+  target: { headSha: string, installationId: number, pullNumbers: number[], repository: { full_name: string, name: string, owner: { login: string } } },
+): Promise<void> {
+  const octokit = await githubApp.getInstallationOctokit(target.installationId)
+  const repo = { owner: target.repository.owner.login, repo: target.repository.name }
+  const pulls = target.pullNumbers.length > 0
+    ? await Promise.all(target.pullNumbers.map(async pull_number => (await octokit.rest.pulls.get({ ...repo, pull_number })).data))
+    : (await octokit.paginate(octokit.rest.pulls.list, { ...repo, per_page: 100, state: 'open' })).filter(pull => pull.head.sha === target.headSha)
+
+  for (const pull of pulls) {
+    if (pull.state !== 'open' || pull.head.sha !== target.headSha)
+      continue
+    runner.enqueue({
+      baseRef: pull.base.ref,
+      headRef: pull.head.ref,
+      headSha: pull.head.sha,
+      installationId: target.installationId,
+      pullAuthor: pull.user?.login,
+      pullNumber: pull.number,
+      pullTitle: pull.title,
+      repository: target.repository.full_name,
+    })
+  }
 }
