@@ -135,7 +135,7 @@ interface RunRow {
   error: null | string
   error_count: number
   findings_json: string
-  finished_at: Date | null
+  finished_at: Date | null | string
   head_ref: null | string
   head_sha: string
   host: Host
@@ -149,7 +149,7 @@ interface RunRow {
   repo_full_name: string
   rule_runs: null | number
   skip_reason: null | string
-  started_at: Date
+  started_at: Date | string
   status: RunStatus
   title: string
   warning_count: number
@@ -369,7 +369,7 @@ export class PostgresRunStore implements RunStore {
       input_tokens: number
       last_conclusion: Conclusion | null
       last_id: string
-      last_started_at: Date
+      last_started_at: Date | string
       last_status: RunStatus
       linted_runs: number
       output_tokens: number
@@ -390,7 +390,7 @@ export class PostgresRunStore implements RunStore {
         (ARRAY_AGG(conclusion ORDER BY started_at DESC))[1] AS last_conclusion,
         MAX(started_at) AS last_started_at
       FROM runs
-      WHERE host = ${query.host} AND repo_full_name IN ${this.sql(query.repositories)} AND started_at >= ${query.since}
+      WHERE host = ${query.host} AND repo_full_name IN ${this.sql(query.repositories)} AND started_at >= ${query.since.toISOString()}
       GROUP BY repo_full_name
     `
     for (const row of rows) {
@@ -400,7 +400,7 @@ export class PostgresRunStore implements RunStore {
         lastRun: {
           conclusion: row.last_conclusion ?? undefined,
           id: row.last_id,
-          startedAt: row.last_started_at.toISOString(),
+          startedAt: toIso(row.last_started_at),
           status: row.last_status,
         },
         lintedRuns: row.linted_runs,
@@ -421,7 +421,7 @@ export class PostgresRunStore implements RunStore {
       error: run.error ?? null,
       error_count: run.errorCount,
       findings_json: JSON.stringify(run.findings),
-      finished_at: run.finishedAt ? new Date(run.finishedAt) : null,
+      finished_at: run.finishedAt ? toIso(run.finishedAt) : null,
       head_ref: run.pull.headRef ?? null,
       head_sha: run.headSha,
       host: run.host,
@@ -435,7 +435,7 @@ export class PostgresRunStore implements RunStore {
       repo_full_name: run.repository,
       rule_runs: run.usage?.ruleRuns ?? null,
       skip_reason: run.skipReason ?? null,
-      started_at: new Date(run.startedAt),
+      started_at: toIso(run.startedAt),
       status: run.status,
       title: run.title,
       warning_count: run.warningCount,
@@ -456,7 +456,7 @@ export class PostgresRunStore implements RunStore {
           rule_id: f.ruleId,
           run_id: run.id,
           severity: f.severity,
-          started_at: new Date(run.startedAt),
+          started_at: toIso(run.startedAt),
         })))}`
       }
     })
@@ -468,7 +468,7 @@ export class PostgresRunStore implements RunStore {
     if (query.repositories.length === 0)
       return empty
 
-    const scope = this.sql`host = ${query.host} AND repo_full_name IN ${this.sql(query.repositories)} AND started_at >= ${query.since}`
+    const scope = this.sql`host = ${query.host} AND repo_full_name IN ${this.sql(query.repositories)} AND started_at >= ${query.since.toISOString()}`
     const linted = this.sql`status = 'completed' AND skip_reason IS NULL`
 
     const [days, rules] = await Promise.all([
@@ -598,6 +598,22 @@ export function isLinted(run: Pick<RunRecord, 'skipReason' | 'status'>): boolean
   return run.status === 'completed' && !run.skipReason
 }
 
+/**
+ * Timestamps cross the driver as ISO strings. The connection is shared with
+ * drizzle, which replaces postgres-js's date serializers and parsers, so a
+ * `Date` parameter is rejected and `timestamptz` columns come back as text
+ * such as `2026-12-24 23:02:47.707+00`.
+ */
+export function toIso(value: Date | string): string {
+  if (value instanceof Date)
+    return value.toISOString()
+  const normalized = value.includes('T') ? value : value.replace(' ', 'T').replace(/([+-]\d{2})$/, '$1:00')
+  const date = new Date(normalized)
+  if (Number.isNaN(date.getTime()))
+    throw new TypeError(`Unrecognized timestamp: ${value}`)
+  return date.toISOString()
+}
+
 function fromRow(row: RunRow): RunRecord {
   const usage: RunUsage | undefined = row.input_tokens === null
     ? undefined
@@ -612,7 +628,7 @@ function fromRow(row: RunRow): RunRecord {
     error: row.error ?? undefined,
     errorCount: row.error_count,
     findings: JSON.parse(row.findings_json) as Finding[],
-    finishedAt: row.finished_at?.toISOString(),
+    finishedAt: row.finished_at === null ? undefined : toIso(row.finished_at),
     headSha: row.head_sha,
     host: row.host,
     id: row.id,
@@ -626,7 +642,7 @@ function fromRow(row: RunRow): RunRecord {
     },
     repository: row.repo_full_name,
     skipReason: row.skip_reason ?? undefined,
-    startedAt: row.started_at.toISOString(),
+    startedAt: toIso(row.started_at),
     status: row.status,
     title: row.title,
     usage,

@@ -2,11 +2,10 @@ import type { RunRecord, RunStore } from './run-store'
 
 import process from 'node:process'
 
-import postgres from 'postgres'
-
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
-import { ensureRunSchema, MemoryRunStore, PostgresRunStore } from './run-store'
+import { createDatabase } from './db'
+import { ensureRunSchema, MemoryRunStore, PostgresRunStore, toIso } from './run-store'
 
 const now = Date.now()
 const minutesAgo = (m: number) => new Date(now - m * 60_000).toISOString()
@@ -118,10 +117,12 @@ function suite(name: string, create: () => Promise<RunStore>) {
 suite('MemoryRunStore', async () => new MemoryRunStore())
 
 // Runs against a real database when one is provided, e.g. a throwaway container:
-// PG_TEST_URL=postgres://postgres:postgres@localhost:55432/postgres pnpm test:run
+// PG_TEST_URL=postgres://postgres:postgres@localhost:55499/postgres pnpm test:run
+// Uses the drizzle-wrapped client from `createDatabase`, as production does:
+// drizzle swaps the date serializers and parsers on the shared connection.
 const pgUrl = process.env.PG_TEST_URL
 if (pgUrl) {
-  const sql = postgres(pgUrl, { max: 2, onnotice: () => {} })
+  const { sql } = createDatabase(pgUrl)
   beforeAll(async () => {
     await ensureRunSchema(sql)
   })
@@ -133,3 +134,14 @@ if (pgUrl) {
     return new PostgresRunStore(sql)
   })
 }
+
+describe('toIso', () => {
+  it('accepts Dates, ISO strings and Postgres timestamptz text', () => {
+    expect(toIso(new Date('2026-12-24T23:02:47.707Z'))).toBe('2026-12-24T23:02:47.707Z')
+    expect(toIso('2026-12-24T23:02:47.707Z')).toBe('2026-12-24T23:02:47.707Z')
+    expect(toIso('2026-12-24 23:02:47.707+00')).toBe('2026-12-24T23:02:47.707Z')
+    expect(toIso('2026-12-25 07:02:47.707+08')).toBe('2026-12-24T23:02:47.707Z')
+    expect(toIso('2026-12-25 04:32:47.707+05:30')).toBe('2026-12-24T23:02:47.707Z')
+    expect(() => toIso('not a date')).toThrow(TypeError)
+  })
+})
