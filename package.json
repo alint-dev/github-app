@@ -24,9 +24,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@alint-js/cli": "^0.8.0",
-    "@alint-js/config": "^0.8.0",
-    "@alint-js/plugin-js": "^0.8.0",
+    "@alint-js/cli": "^0.12.1",
+    "@alint-js/config": "^0.12.1",
+    "@alint-js/plugin-js": "^0.12.1",
     "@hono/node-server": "^1.19.9",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.12.2",
