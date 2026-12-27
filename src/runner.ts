@@ -1,4 +1,4 @@
-import type { App } from 'octokit'
+import type { App, Octokit } from 'octokit'
 
 import type { AppConfig } from './config'
 import type { RunResult } from './output'
@@ -91,34 +91,36 @@ export class PullRequestRunner {
 
   private async execute(job: PullRequestJob, record: RunRecord, signal: AbortSignal): Promise<void> {
     const target = splitRepository(job.repository)
-    const provider = await this.providerStore.resolveEffectiveProvider({
-      fallback: this.config,
-      host: record.host,
-      ownerLogin: target.owner,
-      repoFullName: job.repository,
-    })
-
-    if (!provider.enabled) {
-      record.conclusion = 'neutral'
-      record.finishedAt = new Date().toISOString()
-      record.status = 'completed'
-      record.title = 'Disabled for repository'
-      record.skipReason = 'disabled'
-      return
-    }
-
-    const octokit = await this.githubApp.getInstallationOctokit(job.installationId)
     const detailsUrl = this.config.appBaseUrl ? `${this.config.appBaseUrl}${runPath(record)}` : undefined
-
-    const checkRunId = await createInProgressCheckRun(octokit, target, {
-      detailsUrl,
-      name: this.config.checkName,
-      sha: job.headSha,
-    })
-
+    let octokit: Octokit | undefined
+    let checkRunId: number | undefined
     let cleanup: (() => Promise<void>) | undefined
 
     try {
+      const provider = await this.providerStore.resolveEffectiveProvider({
+        fallback: this.config,
+        host: record.host,
+        ownerLogin: target.owner,
+        repoFullName: job.repository,
+      })
+
+      if (!provider.enabled) {
+        record.conclusion = 'neutral'
+        record.finishedAt = new Date().toISOString()
+        record.status = 'completed'
+        record.title = 'Disabled for repository'
+        record.skipReason = 'disabled'
+        return
+      }
+
+      octokit = await this.githubApp.getInstallationOctokit(job.installationId)
+
+      checkRunId = await createInProgressCheckRun(octokit, target, {
+        detailsUrl,
+        name: this.config.checkName,
+        sha: job.headSha,
+      })
+
       if (!provider.providerConfigToml) {
         record.conclusion = 'neutral'
         record.finishedAt = new Date().toISOString()
@@ -190,9 +192,7 @@ export class PullRequestRunner {
         await workspace.saveCache()
       }
 
-      if (signal.aborted) {
-        return
-      }
+      signal.throwIfAborted()
 
       const toRepositoryPath = (filePath: string) => relative(workspace.repoDir, resolve(workspace.repoDir, filePath))
       const diagnostics = filterToChangedLines(result.diagnostics, changedLines, toRepositoryPath)
@@ -240,13 +240,15 @@ export class PullRequestRunner {
         record.status = 'superseded'
         record.title = 'Superseded'
 
-        await completeCheckRun(octokit, target, checkRunId, {
-          annotations: [],
-          conclusion: 'neutral',
-          detailsUrl,
-          summary: 'Superseded by a newer commit on this pull request.',
-          title: 'Superseded',
-        }).catch(() => {})
+        if (octokit && checkRunId !== undefined) {
+          await completeCheckRun(octokit, target, checkRunId, {
+            annotations: [],
+            conclusion: 'neutral',
+            detailsUrl,
+            summary: 'Superseded by a newer commit on this pull request.',
+            title: 'Superseded',
+          }).catch(() => {})
+        }
         return
       }
 
@@ -257,13 +259,15 @@ export class PullRequestRunner {
       record.status = 'failed'
       record.title = 'Run failed'
 
-      await completeCheckRun(octokit, target, checkRunId, {
-        annotations: [],
-        conclusion: 'failure',
-        detailsUrl,
-        summary: `alint failed to complete this run:\n\n\`\`\`\n${message}\n\`\`\``,
-        title: 'Run failed',
-      }).catch(() => {})
+      if (octokit && checkRunId !== undefined) {
+        await completeCheckRun(octokit, target, checkRunId, {
+          annotations: [],
+          conclusion: 'failure',
+          detailsUrl,
+          summary: `alint failed to complete this run:\n\n\`\`\`\n${message}\n\`\`\``,
+          title: 'Run failed',
+        }).catch(() => {})
+      }
 
       throw error
     }
