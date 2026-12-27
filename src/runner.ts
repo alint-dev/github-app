@@ -94,15 +94,20 @@ export class PullRequestRunner {
     const detailsUrl = this.config.appBaseUrl ? `${this.config.appBaseUrl}${runPath(record)}` : undefined
     let octokit: Octokit | undefined
     let checkRunId: number | undefined
+    let checkRunCompleted = false
     let cleanup: (() => Promise<void>) | undefined
 
     try {
+      signal.throwIfAborted()
+
       const provider = await this.providerStore.resolveEffectiveProvider({
         fallback: this.config,
         host: record.host,
         ownerLogin: target.owner,
         repoFullName: job.repository,
       })
+
+      signal.throwIfAborted()
 
       if (!provider.enabled) {
         record.conclusion = 'neutral'
@@ -114,12 +119,14 @@ export class PullRequestRunner {
       }
 
       octokit = await this.githubApp.getInstallationOctokit(job.installationId)
+      signal.throwIfAborted()
 
       checkRunId = await createInProgressCheckRun(octokit, target, {
         detailsUrl,
         name: this.config.checkName,
         sha: job.headSha,
       })
+      signal.throwIfAborted()
 
       if (!provider.providerConfigToml) {
         record.conclusion = 'neutral'
@@ -135,6 +142,7 @@ export class PullRequestRunner {
           summary: 'No alint model provider is configured for this repository or owner.',
           title: record.title,
         })
+        checkRunCompleted = true
         return
       }
 
@@ -142,6 +150,7 @@ export class PullRequestRunner {
         listPullRequestFiles(octokit, target, job.pullNumber),
         getInstallationToken(octokit),
       ])
+      signal.throwIfAborted()
       const changedLines = toChangedLines(changedFiles)
 
       const workspace = await preparePullRequestWorkspace({
@@ -156,6 +165,7 @@ export class PullRequestRunner {
         workRoot: this.config.workRoot,
       })
       cleanup = workspace.cleanup
+      signal.throwIfAborted()
 
       if (!hasAlintConfig(workspace.repoDir)) {
         record.conclusion = 'neutral'
@@ -171,6 +181,7 @@ export class PullRequestRunner {
           summary: `No \`alint.config.*\` found on base branch \`${job.baseRef}\`.`,
           title: record.title,
         })
+        checkRunCompleted = true
         return
       }
 
@@ -228,8 +239,16 @@ export class PullRequestRunner {
         summary,
         title,
       })
+      checkRunCompleted = true
 
-      await publishSummaryComment(octokit, target, job.pullNumber, summary, findings.length > 0)
+      if (!signal.aborted) {
+        try {
+          await publishSummaryComment(octokit, target, job.pullNumber, summary, findings.length > 0)
+        }
+        catch (commentError) {
+          console.error(`[alint-github-app] Failed to publish summary comment for ${job.repository}#${job.pullNumber}@${job.headSha.slice(0, 7)}:`, commentError)
+        }
+      }
 
       console.info(`[alint-github-app] Published ${title.toLowerCase()} to ${job.repository}#${job.pullNumber}@${job.headSha.slice(0, 7)}.`)
     }
@@ -240,7 +259,7 @@ export class PullRequestRunner {
         record.status = 'superseded'
         record.title = 'Superseded'
 
-        if (octokit && checkRunId !== undefined) {
+        if (octokit && checkRunId !== undefined && !checkRunCompleted) {
           await completeCheckRun(octokit, target, checkRunId, {
             annotations: [],
             conclusion: 'neutral',
@@ -259,7 +278,7 @@ export class PullRequestRunner {
       record.status = 'failed'
       record.title = 'Run failed'
 
-      if (octokit && checkRunId !== undefined) {
+      if (octokit && checkRunId !== undefined && !checkRunCompleted) {
         await completeCheckRun(octokit, target, checkRunId, {
           annotations: [],
           conclusion: 'failure',
