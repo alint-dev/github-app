@@ -13,7 +13,7 @@ export interface LineRange {
   startLine: number
 }
 
-const hunkHeader = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/u
+const hunkHeader = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/u
 
 export function filterToChangedLines(
   diagnostics: readonly Diagnostic[],
@@ -40,20 +40,30 @@ export function filterToChangedLines(
 
 export function parsePatch(patch: string): LineRange[] {
   const ranges: LineRange[] = []
+  let newLine: number | undefined
 
   for (const line of patch.split('\n')) {
     const match = hunkHeader.exec(line)
-
-    if (match === null) {
+    if (match) {
+      newLine = Number(match[1])
       continue
     }
 
-    const startLine = Number(match[1])
-    const count = match[2] === undefined ? 1 : Number(match[2])
-
-    if (count > 0) {
-      ranges.push({ endLine: startLine + count - 1, startLine })
+    // Only context and additions consume lines in the new file.
+    if (newLine === undefined || (!line.startsWith(' ') && !line.startsWith('+'))) {
+      continue
     }
+
+    if (line.startsWith('+')) {
+      const last = ranges.at(-1)
+      if (last && last.endLine + 1 === newLine) {
+        last.endLine = newLine
+      }
+      else {
+        ranges.push({ endLine: newLine, startLine: newLine })
+      }
+    }
+    newLine++
   }
 
   return ranges
