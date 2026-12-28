@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest'
 
 import { createApp, registerWebhookHandlers } from './app'
 import { createGitHubApp } from './github'
+import { sealSession } from './session'
 
 function makeTestConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   const { privateKey } = generateKeyPairSync('rsa', {
@@ -71,6 +72,53 @@ describe('createApp', () => {
     expect(res.headers.get('location')).toContain('https://github.com/login/oauth/authorize')
     expect(res.headers.get('location')).toContain('client_id=Iv1.testclient')
     expect(res.headers.get('set-cookie')).toContain('alint_oauth_state=')
+  })
+
+  describe('oauth callback', () => {
+    it('redirects setup_action=request callbacks to the dashboard notice without minting a session', async () => {
+      const config = makeTestConfig()
+      const githubApp = createGitHubApp(config.github!, config)
+      const app = createApp(config, { githubApp })
+
+      const res = await app.request('/auth/callback?code=req-code&setup_action=request')
+      expect(res.status).toBe(302)
+      expect(res.headers.get('location')).toBe('/dashboard?setup_action=request')
+      expect(res.headers.get('set-cookie')).toBeNull()
+    })
+
+    it('redirects setup_action=install callbacks to /auth/login when unauthenticated', async () => {
+      const config = makeTestConfig()
+      const githubApp = createGitHubApp(config.github!, config)
+      const app = createApp(config, { githubApp })
+
+      const res = await app.request('/auth/callback?code=inst-code&installation_id=99&setup_action=install')
+      expect(res.status).toBe(302)
+      expect(res.headers.get('location')).toBe('/auth/login')
+      expect(res.headers.get('set-cookie')).toBeNull()
+    })
+
+    it('redirects setup_action=update callbacks to /dashboard when already signed in', async () => {
+      const config = makeTestConfig()
+      const githubApp = createGitHubApp(config.github!, config)
+      const app = createApp(config, { githubApp })
+      const cookie = `alint_session=${sealSession({ login: 'neko', token: 'ghu_test', userId: 1 }, config.sessionSecret!)}`
+
+      const res = await app.request('/auth/callback?code=upd-code&installation_id=99&setup_action=update', {
+        headers: { cookie },
+      })
+      expect(res.status).toBe(302)
+      expect(res.headers.get('location')).toBe('/dashboard')
+    })
+
+    it('rejects plain callbacks missing OAuth state', async () => {
+      const config = makeTestConfig()
+      const githubApp = createGitHubApp(config.github!, config)
+      const app = createApp(config, { githubApp })
+
+      const res = await app.request('/auth/callback?code=plain-code')
+      expect(res.status).toBe(400)
+      expect(await res.text()).toBe('Invalid OAuth state or missing code.')
+    })
   })
 
   it('rejects webhooks with invalid signature via octokit', async () => {
