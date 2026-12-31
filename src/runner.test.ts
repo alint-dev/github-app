@@ -1,8 +1,11 @@
 import type { App } from 'octokit'
 
+import { setImmediate } from 'node:timers/promises'
+
 import { describe, expect, it, vi } from 'vitest'
 
 import { loadConfig } from './config'
+import { summaryMarker } from './findings'
 import { MemoryProviderStore } from './provider-store'
 import { MemoryRunStore } from './run-store'
 import { PullRequestRunner } from './runner'
@@ -15,6 +18,14 @@ vi.mock('./workspace', () => ({
 
 const job = { baseRef: 'main', headSha: 'abc', installationId: 1, pullNumber: 2, repository: 'acme/api' }
 
+function gate() {
+  let resolve!: () => void
+  const promise = new Promise<void>((done) => {
+    resolve = done
+  })
+  return { promise, resolve }
+}
+
 function makeRunner(overrides: {
   configEnv?: NodeJS.ProcessEnv
   getInstallationOctokit?: () => Promise<unknown>
@@ -25,6 +36,7 @@ function makeRunner(overrides: {
   const create = vi.fn().mockResolvedValue({ data: { id: 42 } })
   const update = vi.fn()
   const listComments = vi.fn()
+  const updateComment = vi.fn()
   const paginate = vi.fn(async (endpoint: unknown) => {
     if (endpoint === listComments && overrides.listComments) {
       return await overrides.listComments()
@@ -34,13 +46,13 @@ function makeRunner(overrides: {
   const defaultOctokit = {
     auth: async () => ({ token: 'test' }),
     paginate,
-    rest: { checks: { create, update }, issues: { listComments }, pulls: { listFiles: vi.fn() } },
+    rest: { checks: { create, update }, issues: { listComments, updateComment }, pulls: { listFiles: vi.fn() } },
   }
   const githubApp = {
     getInstallationOctokit: overrides.getInstallationOctokit ?? (async () => defaultOctokit),
   } as unknown as App
   const runner = new PullRequestRunner(config, githubApp, new MemoryProviderStore(config.encryptionKey), store)
-  return { create, defaultOctokit, runner, store, update }
+  return { create, defaultOctokit, runner, store, update, updateComment }
 }
 
 describe('pull request runner', () => {
@@ -88,10 +100,7 @@ describe('pull request runner', () => {
 
   it('skips creating a check run when superseded before GitHub check creation', async () => {
     vi.mocked(hasAlintConfig).mockReturnValue(true)
-    let releaseFirst!: () => void
-    const firstGate = new Promise<void>((resolve) => {
-      releaseFirst = resolve
-    })
+    const firstGate = gate()
     let calls = 0
     const workspace = { cleanup: async () => {}, repoDir: '/repo', saveCache: async () => {}, targets: [] }
     vi.mocked(preparePullRequestWorkspace).mockResolvedValue(workspace)
@@ -100,7 +109,7 @@ describe('pull request runner', () => {
       getInstallationOctokit: async () => {
         calls += 1
         if (calls === 1) {
-          await firstGate
+          await firstGate.promise
         }
         return defaultOctokit
       },
@@ -112,7 +121,7 @@ describe('pull request runner', () => {
     })
 
     const secondId = runner.enqueue({ ...job, headSha: 'def' })
-    releaseFirst()
+    firstGate.resolve()
 
     await vi.waitFor(async () => {
       expect(await store.get(firstId)).toMatchObject({ status: 'superseded', title: 'Superseded' })
@@ -148,6 +157,58 @@ describe('pull request runner', () => {
         output: expect.objectContaining({ title: 'Superseded' }),
         status: 'completed',
       }))
+    })
+  })
+
+  it.each(['pagination', 'write'])('preserves the newest summary when superseded during %s', async (stage) => {
+    const entered = gate()
+    const release = gate()
+    const writes: string[] = []
+    const pause = async () => {
+      entered.resolve()
+      await release.promise
+    }
+    const listComments = vi.fn(async () => [{ body: summaryMarker, id: 1 }])
+    if (stage === 'pagination') {
+      listComments.mockImplementationOnce(async () => {
+        await pause()
+        return [{ body: summaryMarker, id: 1 }]
+      })
+    }
+
+    const { create, runner, store, update, updateComment } = makeRunner({ listComments })
+    create.mockResolvedValueOnce({ data: { id: 40 } }).mockResolvedValueOnce({ data: { id: 41 } })
+    updateComment.mockImplementation(async ({ body }: { body: string }) => {
+      if (stage === 'write' && body.includes('`abc`'))
+        await pause()
+      writes.push(body)
+    })
+    vi.mocked(preparePullRequestWorkspace).mockResolvedValue({
+      cleanup: async () => {},
+      repoDir: '/repo',
+      saveCache: async () => {},
+      targets: [],
+    })
+
+    runner.enqueue(job)
+    await entered.promise
+    // The runner saves its result just before joining the publication queue.
+    for (const headSha of ['def', 'ghi']) {
+      const id = runner.enqueue({ ...job, headSha })
+      await setImmediate()
+      expect(await store.get(id)).toMatchObject({ status: 'completed' })
+    }
+    expect(update).toHaveBeenCalledTimes(1)
+    expect(listComments).toHaveBeenCalledTimes(1)
+    release.resolve()
+
+    await vi.waitFor(() => {
+      expect(writes).toEqual(stage === 'write'
+        ? [expect.stringContaining('`abc`'), expect.stringContaining('`ghi`')]
+        : [expect.stringContaining('`ghi`')])
+      expect(listComments).toHaveBeenCalledTimes(2)
+      expect(update).toHaveBeenCalledWith(expect.objectContaining({ check_run_id: 41, conclusion: 'neutral' }))
+      expect(update).not.toHaveBeenCalledWith(expect.objectContaining({ check_run_id: 41, conclusion: 'success' }))
     })
   })
 
