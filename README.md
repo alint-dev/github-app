@@ -2,6 +2,8 @@
 
 GitHub App service built with Hono and official `octokit` that runs `alint` on pull requests (including fork pull requests), provides GitHub OAuth sign-in and installation dashboard, and supports one-click GitHub App Manifest registration.
 
+Hosted instance: [`alint.moeru.ai`](https://alint.moeru.ai) ([install `alint-ci` on GitHub](https://github.com/apps/alint-ci/installations/new)).
+
 ## Features
 
 - **Official `octokit` `App` integration**: typed webhook verification and dispatch, automatic installation token caching, REST pagination, and built-in OAuth web flow (`app.oauth`).
@@ -39,7 +41,7 @@ Open `http://localhost:3000/setup` (or your public tunnel / `APP_BASE_URL`), cli
 | --- | --- | --- | --- |
 | `APP_BASE_URL` | Recommended | Request origin | Public base URL for OAuth callback, Manifest setup, and Check Run `details_url` |
 | `GITHUB_APP_ID` | For webhooks | - | Numeric GitHub App ID |
-| `GITHUB_APP_SLUG` | No | - | App slug used to render "Install on GitHub" links |
+| `GITHUB_APP_SLUG` | No | Resolved via `GET /app` | Fallback App slug used to render "Install on GitHub" links when `GET /app` cannot be reached |
 | `GITHUB_CLIENT_ID` | For OAuth | - | GitHub App OAuth Client ID |
 | `GITHUB_CLIENT_SECRET` | For OAuth | - | GitHub App OAuth Client Secret |
 | `GITHUB_PRIVATE_KEY` | For webhooks | - | App private key (raw PEM, `\n`-escaped PEM, or base64-encoded PEM) |

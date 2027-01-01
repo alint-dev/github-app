@@ -46,6 +46,7 @@ export interface DashboardApiDeps {
   config: AppConfig
   installUrl?: string
   providerStore: ProviderStore
+  resolveInstallUrl?: () => Promise<null | string | undefined>
   runStore: RunStore
 }
 
@@ -117,9 +118,10 @@ export function registerDashboardApi(app: Hono, deps: DashboardApiDeps): void {
     const auth = await authorize(c)
     if (auth instanceof Response)
       return auth
+    const installUrl = deps.resolveInstallUrl ? await deps.resolveInstallUrl() : deps.installUrl
     return c.json({
       baseUrl: baseUrl(c),
-      installUrl: deps.installUrl ?? null,
+      installUrl: installUrl ?? null,
       oidcAudience: config.oidcAudience ?? baseUrl(c),
       owners: auth.access.owners.map(ownerSummary),
       serverUrl: config.githubServerUrl,

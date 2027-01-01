@@ -24,7 +24,7 @@ function makeTestConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     encryptionKey: 'webhook-secret',
     github: {
       appId: '42',
-      appSlug: 'alint-dev',
+      appSlug: 'alint-ci',
       clientId: 'Iv1.testclient',
       clientSecret: 'test-client-secret',
       privateKey,
@@ -59,6 +59,91 @@ describe('createApp', () => {
     expect(manifest.status).toBe(200)
     expect(await manifest.json()).toMatchObject({
       actionUrl: 'https://github.com/settings/apps/new',
+    })
+  })
+
+  describe('app installation URL resolution', () => {
+    it('overrides a stale GITHUB_APP_SLUG with live GET /app metadata in /api/status and /api/me', async () => {
+      const config = makeTestConfig({
+        github: {
+          ...makeTestConfig().github!,
+          appSlug: 'alint-dev-app',
+        },
+      })
+      const githubApp = createGitHubApp(config.github!, config)
+      let getAuthenticatedCalls = 0
+      githubApp.octokit.rest.apps.getAuthenticated = (async () => {
+        getAuthenticatedCalls += 1
+        return {
+          data: {
+            html_url: 'https://github.com/apps/alint-ci',
+            slug: 'alint-ci',
+          },
+        }
+      }) as unknown as typeof githubApp.octokit.rest.apps.getAuthenticated
+
+      const access = {
+        canManageOwner: async () => false,
+        canManageRepo: async () => false,
+        resolve: async () => ({ owners: [] }),
+      }
+      const app = createApp(config, { access, githubApp })
+
+      const statusRes = await app.request('/api/status')
+      expect(statusRes.status).toBe(200)
+      expect(await statusRes.json()).toMatchObject({
+        appSlug: 'alint-ci',
+        installUrl: 'https://github.com/apps/alint-ci/installations/new',
+      })
+
+      const cookie = `alint_session=${sealSession({ login: 'neko', token: 'ghu_test', userId: 1 }, config.sessionSecret!)}`
+      const meRes = await app.request('/api/me', { headers: { cookie } })
+      expect(meRes.status).toBe(200)
+      expect(await meRes.json()).toMatchObject({
+        installUrl: 'https://github.com/apps/alint-ci/installations/new',
+      })
+      expect(getAuthenticatedCalls).toBe(1)
+    })
+
+    it('resolves installUrl from GET /app even when GITHUB_APP_SLUG is unset', async () => {
+      const base = makeTestConfig()
+      const config = makeTestConfig({
+        github: {
+          ...base.github!,
+          appSlug: undefined,
+        },
+      })
+      const githubApp = createGitHubApp(config.github!, config)
+      githubApp.octokit.rest.apps.getAuthenticated = (async () => ({
+        data: {
+          html_url: 'https://github.com/apps/alint-ci/',
+          slug: 'alint-ci',
+        },
+      })) as unknown as typeof githubApp.octokit.rest.apps.getAuthenticated
+
+      const app = createApp(config, { githubApp })
+      const statusRes = await app.request('/api/status')
+      expect(statusRes.status).toBe(200)
+      expect(await statusRes.json()).toMatchObject({
+        appSlug: 'alint-ci',
+        installUrl: 'https://github.com/apps/alint-ci/installations/new',
+      })
+    })
+
+    it('falls back to GITHUB_APP_SLUG when GET /app fails', async () => {
+      const config = makeTestConfig()
+      const githubApp = createGitHubApp(config.github!, config)
+      githubApp.octokit.rest.apps.getAuthenticated = (async () => {
+        throw new Error('GitHub API unreachable')
+      }) as unknown as typeof githubApp.octokit.rest.apps.getAuthenticated
+
+      const app = createApp(config, { githubApp })
+      const statusRes = await app.request('/api/status')
+      expect(statusRes.status).toBe(200)
+      expect(await statusRes.json()).toMatchObject({
+        appSlug: 'alint-ci',
+        installUrl: 'https://github.com/apps/alint-ci/installations/new',
+      })
     })
   })
 

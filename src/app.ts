@@ -30,6 +30,11 @@ export interface EnqueueRunner {
   enqueue: (job: PullRequestJob) => string
 }
 
+interface AppInstallMetadata {
+  appSlug: null | string
+  installUrl: null | string
+}
+
 interface SetupResultEntry {
   appUrl: string
   envSnippet: string
@@ -37,6 +42,8 @@ interface SetupResultEntry {
   slug: string
 }
 
+const appMetadataCacheTtlMs = 5 * 60 * 1000
+const appMetadataFailureTtlMs = 30 * 1000
 const stateCookieName = 'alint_oauth_state'
 const setupResultTtlMs = 5 * 60 * 1000
 
@@ -69,11 +76,15 @@ export function createApp(
   const setupResults = new Map<string, SetupResultEntry>()
 
   const oauthEnabled = Boolean(githubApp && config.github?.clientId && config.github?.clientSecret && config.sessionSecret)
-  const installUrl = config.github?.appSlug
-    ? `${config.githubServerUrl}/apps/${config.github.appSlug}/installations/new`
-    : undefined
+  const resolveAppMetadata = createAppMetadataResolver(config, githubApp)
 
-  registerDashboardApi(app, { access: oauthEnabled ? access : undefined, config, installUrl, providerStore, runStore })
+  registerDashboardApi(app, {
+    access: oauthEnabled ? access : undefined,
+    config,
+    providerStore,
+    resolveInstallUrl: async () => (await resolveAppMetadata()).installUrl,
+    runStore,
+  })
 
   app.get('/healthz', c => c.json({
     configured: Boolean(githubApp),
@@ -82,18 +93,19 @@ export function createApp(
     ok: true,
   }))
 
-  app.get('/api/status', (c) => {
+  app.get('/api/status', async (c) => {
     const session = config.sessionSecret
       ? unsealSession(getCookie(c, sessionCookieName), config.sessionSecret)
       : undefined
     const baseUrl = config.appBaseUrl ?? new URL(c.req.url).origin
+    const { appSlug, installUrl } = await resolveAppMetadata()
 
     return c.json({
-      appSlug: config.github?.appSlug ?? null,
+      appSlug,
       baseUrl,
       configured: Boolean(githubApp),
       githubServerUrl: config.githubServerUrl,
-      installUrl: installUrl ?? null,
+      installUrl,
       oauthEnabled,
       oidcAudience: config.oidcAudience ?? baseUrl,
       user: session ? { login: session.login } : null,
@@ -415,6 +427,63 @@ export function registerWebhookHandlers(githubApp: App, runner: EnqueueRunner): 
       repository: payload.repository,
     })
   })
+}
+
+function buildFallbackAppMetadata(config: AppConfig): AppInstallMetadata {
+  const appSlug = config.github?.appSlug ?? null
+  return {
+    appSlug,
+    installUrl: appSlug ? `${config.githubServerUrl}/apps/${appSlug}/installations/new` : null,
+  }
+}
+
+/**
+ * Resolves the authenticated GitHub App's live `slug` and `html_url` via
+ * `GET /app`, cached briefly so renaming the GitHub App updates `/api/status`
+ * and `/api/me` automatically even when `GITHUB_APP_SLUG` in `.env` is stale
+ * or unset.
+ */
+function createAppMetadataResolver(config: AppConfig, githubApp?: App): () => Promise<AppInstallMetadata> {
+  const fallback = buildFallbackAppMetadata(config)
+  if (!githubApp) {
+    return async () => fallback
+  }
+
+  let cached: undefined | { expiresAt: number, value: Promise<AppInstallMetadata> }
+  let lastResolved: AppInstallMetadata | undefined
+
+  return () => {
+    const now = Date.now()
+    if (cached && cached.expiresAt > now) {
+      return cached.value
+    }
+
+    const expiresAt = now + appMetadataCacheTtlMs
+    const value = githubApp.octokit.rest.apps.getAuthenticated()
+      .then(({ data }) => {
+        const slug = data?.slug?.trim() || undefined
+        const htmlUrl = data?.html_url?.trim().replace(/\/+$/u, '') || undefined
+        const appSlug = slug ?? fallback.appSlug
+        const installUrl = htmlUrl
+          ? `${htmlUrl}/installations/new`
+          : (appSlug ? `${config.githubServerUrl}/apps/${appSlug}/installations/new` : null)
+        const resolved: AppInstallMetadata = { appSlug, installUrl }
+        lastResolved = resolved
+        return resolved
+      })
+      .catch(() => {
+        if (cached?.value === value) {
+          cached = {
+            expiresAt: Date.now() + appMetadataFailureTtlMs,
+            value: Promise.resolve(lastResolved ?? fallback),
+          }
+        }
+        return lastResolved ?? fallback
+      })
+
+    cached = { expiresAt, value }
+    return value
+  }
 }
 
 /**
