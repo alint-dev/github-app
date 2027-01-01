@@ -28,9 +28,11 @@ export async function completeCheckRun(
   target: RepoTarget,
   checkRunId: number,
   update: CheckRunUpdate,
+  signal?: AbortSignal,
 ): Promise<void> {
   const output = { summary: update.summary, title: update.title }
 
+  signal?.throwIfAborted()
   await octokit.rest.checks.update({
     check_run_id: checkRunId,
     conclusion: update.conclusion,
@@ -42,6 +44,8 @@ export async function completeCheckRun(
   })
 
   for (let offset = annotationsPerRequest; offset < update.annotations.length; offset += annotationsPerRequest) {
+    if (signal?.aborted)
+      return
     await octokit.rest.checks.update({
       check_run_id: checkRunId,
       output: { ...output, annotations: update.annotations.slice(offset, offset + annotationsPerRequest) },
@@ -117,6 +121,7 @@ export async function publishSummaryComment(
   pullNumber: number,
   body: string,
   hasFindings: boolean,
+  signal: AbortSignal,
 ): Promise<void> {
   const comments = await octokit.paginate(octokit.rest.issues.listComments, {
     issue_number: pullNumber,
@@ -126,6 +131,9 @@ export async function publishSummaryComment(
   })
 
   const existing = comments.find(comment => comment.body?.includes(summaryMarker))
+
+  if (signal.aborted)
+    return
 
   if (existing !== undefined) {
     await octokit.rest.issues.updateComment({

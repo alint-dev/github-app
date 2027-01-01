@@ -1,6 +1,7 @@
-import type { App, Octokit } from 'octokit'
+import type { App } from 'octokit'
 
 import type { AppConfig } from './config'
+import type { CheckRunUpdate } from './github'
 import type { RunResult } from './output'
 import type { ProviderStore } from './provider-store'
 import type { RunRecord, RunStore } from './run-store'
@@ -32,6 +33,8 @@ export interface PullRequestJob {
 
 export class PullRequestRunner {
   private readonly activeRuns = new Map<string, AbortController>()
+
+  private readonly publications = new Map<string, Promise<void>>()
 
   constructor(
     private readonly config: AppConfig,
@@ -72,7 +75,7 @@ export class PullRequestRunner {
     }
 
     void this.save(record)
-      .then(() => this.execute(job, record, controller.signal))
+      .then(() => this.execute(key, job, record, controller.signal))
       .catch((error) => {
         if (controller.signal.aborted) {
           return
@@ -89,20 +92,23 @@ export class PullRequestRunner {
     return record.id
   }
 
-  private async execute(job: PullRequestJob, record: RunRecord, signal: AbortSignal): Promise<void> {
+  private async execute(key: string, job: PullRequestJob, record: RunRecord, signal: AbortSignal): Promise<void> {
     const target = splitRepository(job.repository)
     const detailsUrl = this.config.appBaseUrl ? `${this.config.appBaseUrl}${runPath(record)}` : undefined
-    let octokit: Octokit | undefined
-    let checkRunId: number | undefined
+    let closeCheck: ((update: CheckRunUpdate) => Promise<void>) | undefined
     let cleanup: (() => Promise<void>) | undefined
 
     try {
+      signal.throwIfAborted()
+
       const provider = await this.providerStore.resolveEffectiveProvider({
         fallback: this.config,
         host: record.host,
         ownerLogin: target.owner,
         repoFullName: job.repository,
       })
+
+      signal.throwIfAborted()
 
       if (!provider.enabled) {
         record.conclusion = 'neutral'
@@ -113,12 +119,30 @@ export class PullRequestRunner {
         return
       }
 
-      octokit = await this.githubApp.getInstallationOctokit(job.installationId)
+      const octokit = await this.githubApp.getInstallationOctokit(job.installationId)
+      signal.throwIfAborted()
 
-      checkRunId = await createInProgressCheckRun(octokit, target, {
+      const checkRunId = await createInProgressCheckRun(octokit, target, {
         detailsUrl,
         name: this.config.checkName,
         sha: job.headSha,
+      })
+      // A cancelled run still needs to close its own in-progress check.
+      closeCheck = update => this.publish(key, () => completeCheckRun(octokit, target, checkRunId, update))
+      signal.throwIfAborted()
+
+      const finish = (update: CheckRunUpdate, comment = false) => this.publish(key, async () => {
+        await completeCheckRun(octokit, target, checkRunId, update, signal)
+        closeCheck = undefined
+
+        if (comment && !signal.aborted) {
+          try {
+            await publishSummaryComment(octokit, target, job.pullNumber, update.summary, record.findings.length > 0, signal)
+          }
+          catch (commentError) {
+            console.error(`[alint-github-app] Failed to publish summary comment for ${key}@${job.headSha.slice(0, 7)}:`, commentError)
+          }
+        }
       })
 
       if (!provider.providerConfigToml) {
@@ -128,7 +152,7 @@ export class PullRequestRunner {
         record.title = 'Skipped (no provider configured)'
         record.skipReason = 'no-provider'
 
-        await completeCheckRun(octokit, target, checkRunId, {
+        await finish({
           annotations: [],
           conclusion: 'neutral',
           detailsUrl,
@@ -142,6 +166,7 @@ export class PullRequestRunner {
         listPullRequestFiles(octokit, target, job.pullNumber),
         getInstallationToken(octokit),
       ])
+      signal.throwIfAborted()
       const changedLines = toChangedLines(changedFiles)
 
       const workspace = await preparePullRequestWorkspace({
@@ -156,6 +181,7 @@ export class PullRequestRunner {
         workRoot: this.config.workRoot,
       })
       cleanup = workspace.cleanup
+      signal.throwIfAborted()
 
       if (!hasAlintConfig(workspace.repoDir)) {
         record.conclusion = 'neutral'
@@ -164,7 +190,7 @@ export class PullRequestRunner {
         record.title = 'Skipped (no alint config)'
         record.skipReason = 'no-config'
 
-        await completeCheckRun(octokit, target, checkRunId, {
+        await finish({
           annotations: [],
           conclusion: 'neutral',
           detailsUrl,
@@ -221,15 +247,13 @@ export class PullRequestRunner {
       }
       await this.save(record)
 
-      await completeCheckRun(octokit, target, checkRunId, {
+      await finish({
         annotations: toAnnotations(findings),
         conclusion,
         detailsUrl,
         summary,
         title,
-      })
-
-      await publishSummaryComment(octokit, target, job.pullNumber, summary, findings.length > 0)
+      }, true)
 
       console.info(`[alint-github-app] Published ${title.toLowerCase()} to ${job.repository}#${job.pullNumber}@${job.headSha.slice(0, 7)}.`)
     }
@@ -240,8 +264,8 @@ export class PullRequestRunner {
         record.status = 'superseded'
         record.title = 'Superseded'
 
-        if (octokit && checkRunId !== undefined) {
-          await completeCheckRun(octokit, target, checkRunId, {
+        if (closeCheck) {
+          await closeCheck({
             annotations: [],
             conclusion: 'neutral',
             detailsUrl,
@@ -259,8 +283,8 @@ export class PullRequestRunner {
       record.status = 'failed'
       record.title = 'Run failed'
 
-      if (octokit && checkRunId !== undefined) {
-        await completeCheckRun(octokit, target, checkRunId, {
+      if (closeCheck) {
+        await closeCheck({
           annotations: [],
           conclusion: 'failure',
           detailsUrl,
@@ -273,6 +297,21 @@ export class PullRequestRunner {
     }
     finally {
       await cleanup?.()
+    }
+  }
+
+  private async publish(key: string, action: () => Promise<void>): Promise<void> {
+    const previous = this.publications.get(key) ?? Promise.resolve()
+    const current = previous.then(action)
+    // Propagate errors to the caller without rejecting the next run's wait.
+    const tail = current.catch(() => {})
+    this.publications.set(key, tail)
+    try {
+      await current
+    }
+    finally {
+      if (this.publications.get(key) === tail)
+        this.publications.delete(key)
     }
   }
 
