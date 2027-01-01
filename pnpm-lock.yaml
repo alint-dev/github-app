@@ -9,14 +9,14 @@ importers:
   .:
     dependencies:
       '@alint-js/cli':
-        specifier: ^0.8.0
-        version: 0.8.0(@valibot/to-json-schema@1.8.1(valibot@1.6.0(typescript@6.0.3)))(bare-buffer@3.7.4)(typescript@6.0.3)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
+        specifier: ^0.12.1
+        version: 0.12.1(@valibot/to-json-schema@1.8.1(valibot@1.6.0(typescript@6.0.3)))(bare-buffer@3.7.4)(typescript@6.0.3)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
       '@alint-js/config':
-        specifier: ^0.8.0
-        version: 0.8.0(@valibot/to-json-schema@1.8.1(valibot@1.6.0(typescript@6.0.3)))(bare-buffer@3.7.4)(typescript@6.0.3)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
+        specifier: ^0.12.1
+        version: 0.12.1(@valibot/to-json-schema@1.8.1(valibot@1.6.0(typescript@6.0.3)))(bare-buffer@3.7.4)(typescript@6.0.3)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
       '@alint-js/plugin-js':
-        specifier: ^0.8.0
-        version: 0.8.0
+        specifier: ^0.12.1
+        version: 0.12.1
       '@hono/node-server':
         specifier: ^1.19.9
         version: 1.19.19(hono@4.13.24)
@@ -144,32 +144,32 @@ packages:
       '@modelcontextprotocol/server':
         optional: true
 
-  '@alint-js/agent-apeira@0.8.0':
-    resolution: {integrity: sha512-XBYBNFhjEluRGVdASkEDlWCM1rchJmH1dcdsbL4qhWI3jlMgtT0bRnSAqsv65SLeOT3kU52gsJtPRftJGOvkhA==}
+  '@alint-js/agent-apeira@0.12.1':
+    resolution: {integrity: sha512-OkI/jdS8TUvU6AxHl6169Xdgx+DgAKzPMMf5RR17ZraCBRsS+9hERwwxuPGWT7D/6oTs0F7UidErIXbAMKOw8w==}
     peerDependencies:
-      '@alint-js/core': 0.8.0
+      '@alint-js/core': 0.12.1
 
-  '@alint-js/cli@0.8.0':
-    resolution: {integrity: sha512-HtCULS6fqwcxcjzM6nbN1SW+6Haw120JKIrVhJn+PAql3FRrIVCcXWtTmwIOi8IynYRAU1gtB3f7awJ3dPdz5A==}
+  '@alint-js/cli@0.12.1':
+    resolution: {integrity: sha512-knf8s+rhO3V626zEhJKKFl6EodZEI4KOSgFU5Z0VEvwIpC8SbevDxI8VOXosRQxy5m9tHrZHJ3bZ9CgMNmHJzQ==}
     hasBin: true
 
-  '@alint-js/config@0.8.0':
-    resolution: {integrity: sha512-TyhnboXs5HFXm0d0jPo43Bjr/Gf06moHgGiOCgU8UCQFY6kcWRTtl0HihKUqPdDTrMykEbhyf+iH5QI1p4KjGg==}
+  '@alint-js/config@0.12.1':
+    resolution: {integrity: sha512-AsETJs6Xe5HQng60ZsELxyxswy49iw8fmKMGadpgptOwvVSkxIU6Qv0arz9HrUIgy79y7pgX5LbdLrmq/Z+MVw==}
 
-  '@alint-js/core@0.8.0':
-    resolution: {integrity: sha512-dcwTMz7JcvuuH4FN2oMuuvMHUPzcwr2m7Bhmenioj10jPTYUH5wrj4sEvcatOmWw+8oVmTFw41xQ4/De3tPmTg==}
+  '@alint-js/core@0.12.1':
+    resolution: {integrity: sha512-XNO9pP+zfwNKjkLU4ww13XG12mEV/oHQ6WdA0Ggv8gXlaaZth+kWtB3ZBamfafUSXxHDMMT8/84lWW3W8a/Reg==}
 
-  '@alint-js/model-adapter-acp@0.8.0':
-    resolution: {integrity: sha512-OzNOcnb6EdxXaxWnTWPDqAzsiHc8kxRjdPp2t8Rb7+/KsOvDItLXi7YCgKNshGPQ1oasodqpvlqklCWsDPZKEA==}
+  '@alint-js/model-adapter-acp@0.12.1':
+    resolution: {integrity: sha512-i7i2hZumvGNN5nJyDBBhBgKgSp06UEEKBBjlEO7kdK9IKT/MPBqhXrc9SbbcqYhHtUmJ9LAeuTK7ctqma8dDDA==}
 
-  '@alint-js/plugin-js@0.8.0':
-    resolution: {integrity: sha512-vBJDHT26eJ45zQiUwT5juUGwsvxWpEwLEBBt7V2l3qAQMc9nRAYi+cEuDGCBCRcxD+gZEfqT9WjIZK+Q2nefxw==}
+  '@alint-js/plugin-js@0.12.1':
+    resolution: {integrity: sha512-bBRBpVFdiw15UCgQCU4IgeunGM8E5xfcpahS248qTE4AGbaCEb3fXOpBzHzSuZLsZqIxD8DwKuuW8AFaOvhooA==}
 
-  '@alint-js/tools-fs@0.8.0':
-    resolution: {integrity: sha512-jkOcb8MXT/3bEs7FMlLmnQFd2kPDMBRjPlmeIoFRPnvui1GBnDww64v0N5uqpCVfZHoh5E2JaPGLJhczeDFFQA==}
+  '@alint-js/tools-fs@0.12.1':
+    resolution: {integrity: sha512-7ChvoEiXjYBVTMYXYW93R3QZXSHooX3ezAhQXXTf1xhxMFYWmwyRtEyvLYb5INuGpbN/W2ne2xS1ZVoAt6nwrg==}
 
-  '@alint-js/utils@0.8.0':
-    resolution: {integrity: sha512-q6uVVS1RrDwo7vibguu1DHXrm4/Y9VW889i62VpRSZJC5NZjcZxAaiMS00ESA4q2L7zHT2xZnB1uD2nLNKcqrA==}
+  '@alint-js/utils@0.12.1':
+    resolution: {integrity: sha512-i1hyxkxn7qNp1zKxX1xWVVbE+afNnQ5H+dIVEoV5fX3b4PEtQCnjZyHDyAyRt1gSAwInOTsFzXM7xyZ1fYharw==}
 
   '@antfu/eslint-config@8.3.0':
     resolution: {integrity: sha512-rPNuuDl6ssyw2WLrajtDv2r6aiHhxLBPckgqJbmgZE5Vg4dgPqEqx3ihVZ4rqz7P4XnHvDr1gsPniRoSztZ8/Q==}
@@ -2808,8 +2808,8 @@ packages:
   github-slugger@2.0.0:
     resolution: {integrity: sha512-IaOQ9puYtjrkq7Y0Ygl9KDZnrf/aiUJYUpVf89y8kyaxbRG7Y1SrX/jaumrv81vc61+kiMempujsM3Yw7w5qcw==}
 
-  gitignore-fs@2.2.4:
-    resolution: {integrity: sha512-766F0Gtt5vGDuy9ly9OsqWLN02LyA378KUd6x0DC5mELbkYdVs6P2fJtUZsUlipZwvugmppwXiVW+VvoGY8ztA==}
+  gitignore-fs@2.2.5:
+    resolution: {integrity: sha512-3GUkJNz5yNRRSY4XA754Rt9Uqk5KzByvka+Y3m7ZIxnJwBPchPnKW3C7HgE71UzFXsUjIqwbQcrQrEzVD1S7xg==}
     engines: {node: '>=16'}
 
   glob-parent@6.0.2:
@@ -4088,9 +4088,9 @@ snapshots:
     dependencies:
       zod: 4.6.7
 
-  '@alint-js/agent-apeira@0.8.0(@alint-js/core@0.8.0(typescript@6.0.3)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7))(@valibot/to-json-schema@1.8.1(valibot@1.6.0(typescript@6.0.3)))(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)':
+  '@alint-js/agent-apeira@0.12.1(@alint-js/core@0.12.1(typescript@6.0.3)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7))(@valibot/to-json-schema@1.8.1(valibot@1.6.0(typescript@6.0.3)))(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)':
     dependencies:
-      '@alint-js/core': 0.8.0(typescript@6.0.3)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
+      '@alint-js/core': 0.12.1(typescript@6.0.3)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
       '@xsai/shared-chat': 0.5.1
       apeira: 0.0.8(@valibot/to-json-schema@1.8.1(valibot@1.6.0(typescript@6.0.3)))(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
     transitivePeerDependencies:
@@ -4101,12 +4101,12 @@ snapshots:
       - zod
       - zod-to-json-schema
 
-  '@alint-js/cli@0.8.0(@valibot/to-json-schema@1.8.1(valibot@1.6.0(typescript@6.0.3)))(bare-buffer@3.7.4)(typescript@6.0.3)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)':
+  '@alint-js/cli@0.12.1(@valibot/to-json-schema@1.8.1(valibot@1.6.0(typescript@6.0.3)))(bare-buffer@3.7.4)(typescript@6.0.3)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)':
     dependencies:
-      '@alint-js/config': 0.8.0(@valibot/to-json-schema@1.8.1(valibot@1.6.0(typescript@6.0.3)))(bare-buffer@3.7.4)(typescript@6.0.3)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
-      '@alint-js/core': 0.8.0(typescript@6.0.3)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
-      '@alint-js/model-adapter-acp': 0.8.0(typescript@6.0.3)
-      '@alint-js/utils': 0.8.0
+      '@alint-js/config': 0.12.1(@valibot/to-json-schema@1.8.1(valibot@1.6.0(typescript@6.0.3)))(bare-buffer@3.7.4)(typescript@6.0.3)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
+      '@alint-js/core': 0.12.1(typescript@6.0.3)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
+      '@alint-js/model-adapter-acp': 0.12.1(typescript@6.0.3)
+      '@alint-js/utils': 0.12.1
       '@clack/prompts': 1.9.0
       '@moeru/std': 0.1.0-beta.20
       cac: 7.1.1
@@ -4115,7 +4115,7 @@ snapshots:
       diff: 9.0.0
       fast-string-truncated-width: 3.0.3
       fast-string-width: 3.0.2
-      gitignore-fs: 2.2.4
+      gitignore-fs: 2.2.5
       minimatch: 10.2.6
       pathe: 2.0.3
       table: 6.10.2
@@ -4141,12 +4141,12 @@ snapshots:
       - zod
       - zod-to-json-schema
 
-  '@alint-js/config@0.8.0(@valibot/to-json-schema@1.8.1(valibot@1.6.0(typescript@6.0.3)))(bare-buffer@3.7.4)(typescript@6.0.3)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)':
+  '@alint-js/config@0.12.1(@valibot/to-json-schema@1.8.1(valibot@1.6.0(typescript@6.0.3)))(bare-buffer@3.7.4)(typescript@6.0.3)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)':
     dependencies:
-      '@alint-js/agent-apeira': 0.8.0(@alint-js/core@0.8.0(typescript@6.0.3)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7))(@valibot/to-json-schema@1.8.1(valibot@1.6.0(typescript@6.0.3)))(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
-      '@alint-js/core': 0.8.0(typescript@6.0.3)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
-      '@alint-js/tools-fs': 0.8.0
-      '@alint-js/utils': 0.8.0
+      '@alint-js/agent-apeira': 0.12.1(@alint-js/core@0.12.1(typescript@6.0.3)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7))(@valibot/to-json-schema@1.8.1(valibot@1.6.0(typescript@6.0.3)))(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
+      '@alint-js/core': 0.12.1(typescript@6.0.3)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
+      '@alint-js/tools-fs': 0.12.1(typescript@6.0.3)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
+      '@alint-js/utils': 0.12.1
       '@moeru/std': 0.1.0-beta.20
       '@package-json/types': 0.0.13
       apeira: 0.0.8(@valibot/to-json-schema@1.8.1(valibot@1.6.0(typescript@6.0.3)))(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
@@ -4177,9 +4177,9 @@ snapshots:
       - zod
       - zod-to-json-schema
 
-  '@alint-js/core@0.8.0(typescript@6.0.3)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)':
+  '@alint-js/core@0.12.1(typescript@6.0.3)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)':
     dependencies:
-      '@alint-js/utils': 0.8.0
+      '@alint-js/utils': 0.12.1
       '@moeru/std': 0.1.0-beta.20
       '@valibot/to-json-schema': 1.8.1(valibot@1.6.0(typescript@6.0.3))
       '@xsai/generate-text': 0.5.1
@@ -4200,10 +4200,11 @@ snapshots:
       - zod
       - zod-to-json-schema
 
-  '@alint-js/model-adapter-acp@0.8.0(typescript@6.0.3)':
+  '@alint-js/model-adapter-acp@0.12.1(typescript@6.0.3)':
     dependencies:
       '@agentclientprotocol/sdk': 2.13.2(zod@4.6.7)
       '@modelcontextprotocol/sdk': 1.32.2(zod@4.6.7)
+      '@moeru/std': 0.1.0-beta.20
       h3: 2.0.1-rc.25
       tinyexec: 1.5.1
       valibot: 1.6.0(typescript@6.0.3)
@@ -4215,13 +4216,24 @@ snapshots:
       - supports-color
       - typescript
 
-  '@alint-js/plugin-js@0.8.0': {}
+  '@alint-js/plugin-js@0.12.1': {}
 
-  '@alint-js/tools-fs@0.8.0':
+  '@alint-js/tools-fs@0.12.1(typescript@6.0.3)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)':
     dependencies:
-      tinyglobby: 0.2.17
+      '@alint-js/core': 0.12.1(typescript@6.0.3)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
+      gitignore-fs: 2.2.5
+      minimatch: 10.2.6
+      pathe: 2.0.3
+      valibot: 1.6.0(typescript@6.0.3)
+    transitivePeerDependencies:
+      - arktype
+      - effect
+      - sury
+      - typescript
+      - zod
+      - zod-to-json-schema
 
-  '@alint-js/utils@0.8.0': {}
+  '@alint-js/utils@0.12.1': {}
 
   '@antfu/eslint-config@8.3.0(@typescript-eslint/typescript-estree@8.75.0(typescript@6.0.3))(@typescript-eslint/utils@8.75.0(eslint@10.16.0(jiti@2.7.0))(typescript@6.0.3))(@vue/compiler-sfc@3.5.47)(eslint@10.16.0(jiti@2.7.0))(typescript@6.0.3)(vitest@4.1.12(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))':
     dependencies:
@@ -6497,7 +6509,7 @@ snapshots:
 
   github-slugger@2.0.0: {}
 
-  gitignore-fs@2.2.4:
+  gitignore-fs@2.2.5:
     dependencies:
       '@babel/runtime': 7.29.17
       babel-plugin-add-module-exports: 1.0.4

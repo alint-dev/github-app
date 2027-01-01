@@ -1,3 +1,12 @@
+minimumReleaseAgeExclude:
+  - '@alint-js/agent-apeira@0.12.1'
+  - '@alint-js/cli@0.12.1'
+  - '@alint-js/config@0.12.1'
+  - '@alint-js/core@0.12.1'
+  - '@alint-js/model-adapter-acp@0.12.1'
+  - '@alint-js/plugin-js@0.12.1'
+  - '@alint-js/tools-fs@0.12.1'
+  - '@alint-js/utils@0.12.1'
 shellEmulator: true
 
 trustPolicy: no-downgrade
